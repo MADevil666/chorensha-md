@@ -1,0 +1,204 @@
+/*
+	Texte avec la police d'origine (XSP_DAT/SZ_TEXT.pcg, convertie par tools/police_md.py).
+
+	Couleurs : la couche texte du X68000 utilise la palette 0 des sprites ; on prend la même conversion que les
+	motifs (crs_spr_conv[0], ligne Mega Drive crs_spr_ligne_de[0]).
+
+	1. Plan window (HUD, menus) : police chargée une fois en VRAM, fond noir opaque.
+	2. Couche texte du jeu : le code d'origine écrit dans la VRAM texte du X68000 (F_0030f8 chaîne, F_003142
+	   hexadécimal, F_003198 décimal, F_02f06a caractère, F_02f2aa effacement ; talons crs_t_texte_*), par-dessus
+	   le décor et les sprites. Les deux plans de la Mega Drive servent au décor : ce texte est affiché en sprites
+	   de 4 caractères (32x8). Les 4 tuiles d'un sprite occupent un emplacement du cache des motifs (crs_spr.c),
+	   pris à la demande et rendu quand le texte change.
+*/
+#include "texte.h"
+#include "crs/crs.h"
+#include "crs/crs_spr_pal.h"
+
+extern const u8 crs_police[];           /* 128 caractères x 32 octets, couleurs X68000 */
+
+#define PAL_TEXTE       (PAL2 + crs_spr_ligne_de[0])
+#define LIGNE0          2               /* première ligne X68000 visible (l'écran Mega Drive commence 16 lignes plus bas) */
+#define LIGNES          28
+#define COLONNES        32
+#define MAX_SEG         40
+
+static u16 tuileBasse;
+
+static void convertit(u32 *d, u16 c, u8 fond)
+{
+	const u8 *s = crs_police + ((c & 127) << 5);
+	const u8 *t = crs_spr_conv[0];
+	u8 *o = (u8 *)d;
+	for (u16 k = 0; k < 32; k++)
+	{
+		u8 v = t[s[k]];
+		if (fond)
+		{
+			if (!(v & 0xF0)) v |= fond << 4;
+			if (!(v & 0x0F)) v |= fond;
+		}
+		o[k] = v;
+	}
+}
+
+void texte_init(u16 tuile)
+{
+	/* noir de la ligne de palette du texte, pour le fond opaque */
+	const u16 *ligne = crs_spr_ligne_de[0] ? crs_spr_ligne1 : crs_spr_ligne0;
+	u8 noir = 1;
+	for (u16 i = 1; i < 16; i++) if (ligne[i] == 0) { noir = i; break; }
+	tuileBasse = tuile;
+	u32 t[8];
+	for (u16 c = 0; c < 128; c++)
+	{
+		convertit(t, c, noir);
+		VDP_loadTileData(t, c < 32 ? tuile + c : TILE_FONT_INDEX + c - 32, 1, CPU);
+	}
+	texte_efface();
+}
+
+u16 texte_tuiles(void) { return 32; }
+
+u16 texte_attr(char c, bool prio)
+{
+	u8 v = (u8)c & 127;
+	return TILE_ATTR_FULL(PAL_TEXTE, prio, FALSE, FALSE, v < 32 ? tuileBasse + v : TILE_FONT_INDEX + v - 32);
+}
+
+void texte_fenetre(u16 x, u16 y, const char *s, bool prio)
+{
+	u16 x0 = x;
+	for (; *s; s++)
+	{
+		if (*s == '\n') { x = x0; y++; continue; }
+		if (x < 40 && y < 28) VDP_setTileMapXY(WINDOW, texte_attr(*s, prio), x, y);
+		x++;
+	}
+}
+
+/* ------------------------------------------------------------------ couche texte du jeu */
+static char grille[LIGNES][COLONNES];
+static bool sale;
+typedef struct { u8 x, y; union { char c[4]; u32 v; }; u16 tuile; } Segment;
+static Segment segs[MAX_SEG];
+static u16 nSegs;
+
+void texte_efface(void)
+{
+	memset(grille, ' ', sizeof(grille));
+	sale = TRUE;
+}
+
+static void car(s16 x, s16 y, char c)
+{
+	y -= LIGNE0;
+	if (x < 0 || x >= COLONNES || y < 0 || y >= LIGNES) return;
+	if (c == 0) c = ' ';
+	if (grille[y][x] != c) { grille[y][x] = c; sale = TRUE; }
+}
+
+void texte_ecrit(s16 x, s16 y, const char *s)
+{
+	s16 x0 = x;
+	for (; *s; s++)
+	{
+		if (*s == '\n') { x = x0; y++; continue; }
+		car(x++, y, *s);
+	}
+}
+
+/* découpe la grille en segments de 4 caractères (à partir de chaque caractère visible) ; un segment déjà
+   affiché avec les mêmes caractères garde ses tuiles */
+static void decoupe(void)
+{
+	Segment anc[MAX_SEG];
+	u16 nAnc = nSegs;
+	memcpy(anc, segs, nSegs * sizeof(Segment));
+	nSegs = 0;
+	sale = FALSE;
+	for (u16 y = 0; y < LIGNES; y++)
+	{
+		const char *l = grille[y];
+		for (u16 x = 0; x < COLONNES; )
+		{
+			if (l[x] == ' ') { x++; continue; }
+			if (nSegs >= MAX_SEG) return;
+			Segment *g = &segs[nSegs];
+			g->x = x; g->y = y;
+			for (u16 k = 0; k < 4; k++) g->c[k] = x + k < COLONNES ? l[x + k] : ' ';
+			g->tuile = 0;
+			for (u16 i = 0; i < nAnc; i++)
+				if (anc[i].tuile && anc[i].v == g->v) { g->tuile = anc[i].tuile; anc[i].tuile = 0; break; }
+			if (!g->tuile)
+			{
+				g->tuile = crs_spr_reserve();
+				if (!g->tuile) { sale = TRUE; x += 4; continue; }   /* cache plein : on réessaiera */
+				u32 t[4][8];
+				for (u16 k = 0; k < 4; k++) convertit(t[k], g->c[k], 0);
+				VDP_loadTileData((u32 *)t, g->tuile, 4, CPU);
+			}
+			nSegs++;
+			x += 4;
+		}
+	}
+}
+
+/* tuiles [t0, t1[ reprises par le cache (crs_spr_emprunte) : les segments qui y étaient seront refaits */
+void texte_libere(u16 t0, u16 t1)
+{
+	for (u16 i = 0; i < nSegs; i++)
+		if (segs[i].tuile >= t0 && segs[i].tuile < t1) { segs[i].tuile = 0; sale = TRUE; }
+}
+
+VDPSprite *texte_sprites(VDPSprite *out)
+{
+	if (sale) decoupe();
+	for (u16 i = 0; i < nSegs; i++)
+	{
+		Segment *g = &segs[i];
+		if (!g->tuile) continue;
+		crs_spr_garde(g->tuile);
+		out->y = 128 + (g->y << 3);
+		out->size_link = SPRITE_SIZE(4, 1) << 8;
+		out->attribut = TILE_ATTR_FULL(PAL_TEXTE, TRUE, FALSE, FALSE, g->tuile);
+		out->x = 128 + (g->x << 3);
+		out++;
+	}
+	return out;
+}
+
+/* ------------------------------------------------------------------ talons (crs_talons.s) */
+/* F_0030f8(x, y, chaîne) */
+__attribute__((used, noinline)) u32 crs_c_texte_ch(u32 x, u32 y, u32 s) { texte_ecrit((s16)x, (s16)y, (const char *)s); return 0; }
+/* F_003198(x, y, valeur, n) : les n derniers chiffres de la valeur écrite sur 9 chiffres (zéros de tête) */
+__attribute__((used, noinline)) u32 crs_c_texte_dec(u32 x, u32 y, u32 v, u32 n)
+{
+	char b[10];
+	for (s16 i = 8; i >= 0; i--) { b[i] = '0' + v % 10; v /= 10; }
+	b[9] = 0;
+	n &= 0xFFFF;
+	if (n > 9) n = 9;
+	texte_ecrit((s16)x, (s16)y, b + 9 - n);
+	return 0;
+}
+/* F_003142(x, y, valeur, n) : n chiffres hexadécimaux */
+__attribute__((used, noinline)) u32 crs_c_texte_hex(u32 x, u32 y, u32 v, u32 n)
+{
+	static const char h[] = "0123456789ABCDEF";
+	n &= 0xFFFF;
+	for (u16 i = 1; i <= n; i++, v >>= 4) car((s16)x + n - i, (s16)y, h[v & 15]);
+	return 0;
+}
+/* F_02f06a(x, y, caractère) */
+__attribute__((used, noinline)) u32 crs_c_car(u32 x, u32 y, u32 c)
+{
+	/* F_005d36 : vaisseaux restants (ligne 1, caractère 4) et bombes (lignes 2-3, caractères 6 et 7) en haut de
+	   l'aire de jeu ; montrés en icônes dans la bande du HUD (hud.c) à la place */
+	c &= 127;
+	if ((s16)y >= 1 && (s16)y <= 3 && (s16)x >= 1 && (c == 0 || c == 4 || c == 6 || c == 7)) return 0;
+	car((s16)x, (s16)y, (char)c);
+	return 0;
+}
+/* F_02f2aa : efface la couche texte */
+__attribute__((used, noinline)) u32 crs_c_texte_efface(void) { texte_efface(); return 0; }

@@ -1,0 +1,55 @@
+# Liste blanche : seuls les outils et les sources écrites à la main sont publiés.
+# Pas de fichiers du jeu d'origine, d'images, de sons, de captures ni de fichiers générés
+# (ils se régénèrent depuis le jeu d'origine : voir README.md).
+/*
+!/.gitignore
+!/README.md
+
+# --- outils
+!/tools/
+/tools/**
+!/tools/**/
+!/tools/**/*.py
+!/tools/**/*.lua
+!/tools/**/*.ps1
+!/tools/**/*.bat
+!/tools/**/*.json
+!/tools/mdx/mdx2vgm.c
+/tools/ext/
+**/__pycache__/
+/tools/mdx/obj/
+
+# --- relevés MAME nécessaires au relogeur (adresses seulement) et palettes relevées
+!/extraction/
+/extraction/**
+!/extraction/desassemblage/
+!/extraction/desassemblage/LISEZMOI.md
+!/extraction/trace_cpu/
+!/extraction/trace_cpu/couverture_demo.txt
+!/extraction/trace_cpu/couverture_partie.txt
+!/extraction/trace_cpu/ecritures_partie.txt
+!/extraction/palettes.json
+!/extraction/palettes_jeu/
+!/extraction/palettes_jeu/*.pal
+
+# --- portage Mega Drive (SGDK)
+!/megadrive/
+/megadrive/*
+!/megadrive/proto/
+/megadrive/proto/*
+!/megadrive/proto/build.bat
+!/megadrive/proto/lancer.bat
+!/megadrive/proto/src/
+!/megadrive/proto/res/
+/megadrive/proto/res/*
+!/megadrive/proto/res/resources.res
+!/megadrive/proto/res/boite.png
+# en-têtes générés par build.bat (données du jeu, logo, intro, sons)
+/megadrive/proto/src/intro_md.h
+/megadrive/proto/src/logo_md.h
+/megadrive/proto/src/sons_table.h
+/megadrive/proto/src/decor_pal.h
+/megadrive/proto/src/decor_fin_pal.h
+/megadrive/proto/src/demo_morts.h
+/megadrive/proto/src/crs/plan_boss.h
+/megadrive/proto/src/crs/crs_carte.h
