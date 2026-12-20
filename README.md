@@ -1,3 +1,90 @@
+# Cho Ren Sha 68k — Mega Drive port
+
+*[Version française plus bas](#cho-ren-sha-68k--portage-mega-drive).*
+
+Unofficial Mega Drive / Genesis port of **Cho Ren Sha 68k** (超連射68k), a vertical shoot'em up by
+**Yosshin** (X68000, 1995-1997). Hobby project, non-commercial.
+
+The ROM is available in the repository's *Releases*. It has been tested on real hardware (Wondermega RG-M1 +
+Mega EverDrive Pro) and in MAME.
+
+This repository contains **only the port's tools and source code**: no file from the original game, no graphics,
+no sound. To build it, you need the original game (freeware) and to regenerate the data (see below).
+
+## Credits
+
+- Original game: **Yosshin** (Cho Ren Sha 68k, v1.10). All rights to the game, its graphics and its music
+  belong to him.
+- Mega Drive port: MADevil.
+- [SGDK](https://github.com/Stephane-D/SGDK) (Stephane Dallongeville);
+  [portable_mdx](https://github.com/yosshin4004/portable_mdx) (Yosshin) to convert the MDX music.
+- SEGA, Mega Drive and the SEGA logo are trademarks of SEGA. The ROM's SEGA intro uses the logo jingle from
+  *Astal* (Saturn). The repository contains neither this sound nor the logos.
+
+## How it works
+
+The game's original 68000 code (`SZ2.X`) runs **as is** on the Mega Drive: it is relocated into the ROM
+(`tools/recomp/relogeur.py`), and calls to the X68000 hardware (XSP sprites, sound, joypad, text) are
+redirected to stubs written for the Mega Drive (`megadrive/proto/src/crs`). The game logic is therefore
+the original's: the `DEMO.REP` demo replays identically.
+
+| Folder | Contents |
+|---|---|
+| `megadrive/proto/src` | Mega Drive code (SGDK): game loop, sprite rendering, background, sound, menus, intro |
+| `megadrive/proto/build.bat` | full build (`build.bat res` also regenerates images and background) |
+| `tools/` | converters (sprites, background, font, MDX music → XGM2, sound effects), relocator, disassembler |
+| `tools/mame/` | Lua scripts for MAME: captures on the original X68000 and on the Mega Drive ROM |
+| `tools/recomp/` | relocator, capture and comparison tools (objects identical to the X68000, frame by frame) |
+| `extraction/` | MAME captures of the original game (executed and written addresses), captured palettes |
+
+## Requirements
+
+- Windows, Python 3 with `numpy`, `scipy`, `Pillow`, `capstone` (`py -m pip install numpy scipy pillow capstone`)
+- [SGDK 2.11](https://github.com/Stephane-D/SGDK) in `outils_dev/sgdk`
+- MAME (`x68000` and `genesis` drivers) in `emulation/mame` for captures and testing
+- The original game **Cho Ren Sha 68k v1.10**, distributed for free by its author: files extracted to
+  `original/x68000/extrait/CRS68K` (`SZ2.X`, `assets_tgz/XSP_DAT`, `BGM_DAT`, `ETC_DAT/DEMO.REP`, ...)
+- [portable_mdx](https://github.com/yosshin4004/portable_mdx) in `tools/ext/portable_mdx-master`, then
+  `tools/mdx/build.bat` (MSVC) to build `mdx2vgm.exe`
+
+## Data to regenerate
+
+Once the original game is in place:
+
+1. **Disassembly** (used by the relocator):
+   `python -I tools/disasm/dis68k.py original/x68000/extrait/CRS68K/SZ2.X extraction/desassemblage tools/disasm/noms.json`
+2. **Music**: `python -I tools/convert_mdx.py <MDX folder> extraction/musique` (YM2151 VGM + reference WAV);
+   `build.bat` then converts them to XGM2 (`tools/sons_md.py`, `tools/opm2md.py`).
+3. **XSP sprites** (`megadrive/proto/res/crs/xsp_pcg.bin`, `xsp_ref.bin`, `xsp_frm.bin`): tables built by the
+   game at load time, extracted by `tools/xsp_extrait.py` from a full dump of the X68000 RAM (1 MB, absolute
+   addresses, program loaded at `$065AE0` as during the demo) taken in MAME during gameplay, for instance with
+   the debugger command `save ram.bin,0,100000`.
+4. **Converted patterns** (`spr_conv.bin`, `spr_index.bin`, `src/crs/crs_spr_pal.h` included): `tools/sprites_md.py`,
+   from a `tools/mame/tampons_md.lua` capture.
+5. **Initial game state** (`extraction/trace_cpu/etat_boucle_jeu_demo.bin`, read by the relocator): SZ2.X data +
+   bss sections at the start of the demo, saved in MAME by `tools/mame/etat_boucle_jeu.lua`.
+6. **Stage 3 paths** (`res/crs/chemins.bin`): tables computed at startup by the game's `F_015ee8` function,
+   to be copied from the X68000 RAM.
+7. Then `megadrive/proto/build.bat res` (images, background, font, demo) and `megadrive/proto/build.bat`.
+   The ROM is written to `megadrive/proto/out/rom.bin`.
+
+Steps 3 to 6 go through MAME and are not automated. The scripts used are in `tools/mame`, and their usage is
+described at the top of each file.
+
+Optional files, at the root (not in the repository):
+- `logo-md.webp`: Mega Drive logo on the title screen (without it, no logo);
+- `maxresdefault.jpg` (reference SEGA logo) and
+  `Astal_[OST]_(SEGA_SATURN)_-_SEGA_Logo_Intro_(Japanese_Ver.).wav` (jingle): SEGA intro (without them, no intro).
+
+## Playing
+
+- A: shot, B: bomb, C: auto-fire, Start: pause.
+- On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
+  and the Mega Drive-specific settings.
+- The SEGA intro can be skipped with Start, A, B or C.
+
+---
+
 # Cho Ren Sha 68k — portage Mega Drive
 
 Portage non officiel sur Mega Drive / Genesis de **Cho Ren Sha 68k** (超連射68k), shoot'em up vertical de
