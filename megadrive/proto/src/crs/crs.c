@@ -146,7 +146,7 @@ u16 crs_nb_objets_e(void) { return crs_obje_ptr - crs_obje_tampon; }
 u16 crs_nb_sprites_t(void) { return crs_sprt_ptr - crs_sprt_tampon; }
 
 /* réglages du menu (menu.c) */
-CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_LEGERS, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0 };
+CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_LEGERS, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0, 1 };
 _Static_assert(__builtin_offsetof(CrsOptions, tourelles) == 36, "crs_talons.s lit crs_options+36");
 
 void crs_partie(u16 mode)

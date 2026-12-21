@@ -25,6 +25,9 @@ JEUX = (
      (8, ((2962, 0, 0, 0),))),
     # boss du stage 3 : replié (2868), les 6 images de l'ouverture, déployé (2875), dans un même cadre
     (COMMUN,) + tuple((7, ((n, 0, 0, 0),)) for n in range(2868, 2876)),
+    # boss du stage 5 : le corps 2910 (72 pièces) ; l'œil (2912 à 2919) et les bras articulés (2920 à 2932, de
+    # priorité XSP inférieure : derrière le corps, en sprites de priorité basse) restent en sprites
+    ((8, ((2910, 0, 0, 0),)),),
     # (stage 1 : 2846 + 2847, puis les deux vaisseaux 2857 : laissés en sprites à la demande de l'utilisateur,
     # le décor garde ses deux plans)
     # boss du stage 2 (2859 à 2864, animation en boucle ; puis 2865 ; détruit : deux moitiés 2867 qui s'écartent,
@@ -115,12 +118,12 @@ def image(pieces, pcg, ligne_de, conv, tuiles, index, cadre=None):
             # tuile déjà connue, éventuellement retournée (bits 11 : miroir H, 12 : miroir V de la carte)
             for fl, q in ((0, p), (0x800, [r[::-1] for r in p]), (0x1000, p[::-1]), (0x1800, [r[::-1] for r in p[::-1]])):
                 if enc(q) in index:
-                    carte.append(((2 + ligne[ty][tx]) << 13) | fl | index[enc(q)])
+                    carte.append((ligne[ty][tx] << 13) | fl | index[enc(q)])
                     break
             else:
                 tuiles.append(enc(p))
                 index[enc(p)] = len(tuiles)
-                carte.append(((2 + ligne[ty][tx]) << 13) | index[enc(p)])
+                carte.append((ligne[ty][tx] << 13) | index[enc(p)])
     return minx8, miny8, cols, rows, carte
 
 

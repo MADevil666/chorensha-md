@@ -1,6 +1,6 @@
 /*
 	Boss affichés sur le plan A au lieu de sprites (réglage BOSS PLANE du menu MEGA DRIVE, crs_options.plan_boss) :
-	boss final (formes 2 à 4 du 2-7), boss du stage 3 (replié, déployé), boss du stage 6 (forme 1 ; forme 2
+	boss final (formes 2 à 4 du 2-7), boss du stage 3 (replié, déployé), corps du boss du stage 5, boss du stage 6 (forme 1 ; forme 2
 	fermée et ouverte), corps du boss du stage 7 et de la première forme du 2-7 (piliers compris : sur le plan, ils
 	ne sont plus raccourcis comme en sprites par tools/paires_frm.py). Les images intermédiaires restent en sprites.
 
@@ -11,14 +11,14 @@
 	  l'image ; un jeu = les tuiles d'une ou plusieurs images, envoyées par DMA (TUILES_IMAGE par image) dans des
 	  emplacements empruntés à la fin du cache des motifs (crs_spr_emprunte), pendant que les objets restent en
 	  sprites ; le processeur ne calcule rien ;
-	- puis les objets sont retirés des sprites et le plan A, pris au décor (decor_plan_a : sa couche avant n'est
-	  plus dessinée, le fond du plan B reste), est placé par ses registres de défilement. Le plan fait 32 x 64
+	- puis les objets sont retirés des sprites et le plan A, pris au décor (decor_plan_a : sa couche avant est
+	  alors sur le plan B, à la place du fond), est placé par ses registres de défilement. Le plan fait 32 x 64
 	  tuiles : ses colonnes servent d'anneau (image plus large que 256 px) et, pour une image de plus de
 	  LIGNES_DEFILE rangées (boss du stage 7 : 512 px de haut), ses rangées aussi ;
-	- dès la musique du boss (crs_plan_musique), ou à défaut dès que le boss est repéré, la couche avant du décor
-	  sort de l'écran par le bas à sa vitesse de défilement normale (decor_fondu_a) et les tuiles du boss sont
-	  chargées ; le boss reste en sprites jusqu'à ce que les deux soient faits. La couche ne revient qu'au début du
-	  stage suivant (decor.c) ;
+	- dès la musique du boss (crs_plan_musique), ou à défaut dès que le boss est repéré, le décor s'éteint en
+	  fondu, la couche avant passe sur le plan B à la place du fond et revient seule (decor_fondu_a), et les
+	  tuiles du boss sont chargées ; le boss reste en sprites jusqu'à ce que les deux soient faits. Le fond revient
+	  en fondu au décompte de fin de stage (decor_bonus), ou au début du stage suivant (decor.c) ;
 	- image plus demandée : le plan est aussitôt caché (défilé sur ses rangées vides, ou effacé pour une grande
 	  image), puis rendu vide après ABSENCE images ; image d'un autre jeu : rendu tout de suite.
 	Limites : toujours la palette normale — les éclairs quand le boss est touché ne sont pas montrés.
@@ -34,7 +34,7 @@ typedef struct { u16 jeu; s16 minx8, miny8; u16 cols, rows; const u16 *carte; u1
 u16 crs_spr_emprunte(u16 n);
 void crs_spr_rend(void);
 
-#define EMPLACEMENTS    120             /* emplacements de 4 tuiles empruntés au cache : 480 tuiles */
+#define EMPLACEMENTS    120             /* au plus, emplacements de 4 tuiles empruntés au cache : 480 tuiles */
 #define TUILES_IMAGE    48              /* tuiles envoyées par image pendant le chargement (1,5 Ko de DMA) */
 #define ABSENCE         30
 #define RANGEES         64              /* hauteur du plan */
@@ -63,13 +63,17 @@ void crs_plan_raz(void) { libere(); annonce = FALSE; }
 /* emprunte la place des tuiles du jeu j et commence son chargement ; FALSE si le cache ne peut pas la prêter */
 static bool charge(u16 j)
 {
-	tuile0 = crs_spr_emprunte(EMPLACEMENTS);
-	if (!tuile0 || plan_jeux[j].nTuiles > EMPLACEMENTS * 4) { if (tuile0) crs_spr_rend(); return FALSE; }
+	/* seulement ce que le jeu demande (le plus gros : 473 tuiles, 119 emplacements) : le cache garde au moins 64
+	   emplacements et n'en a que 183 depuis les tuiles du HUD ajoutées (chiffres rouges du menu) ; 120 fixes ne
+	   passaient plus, aucun boss n'allait sur le plan */
+	u16 n = (plan_jeux[j].nTuiles + 3) / 4;
+	tuile0 = n <= EMPLACEMENTS ? crs_spr_emprunte(n) : 0;
+	if (!tuile0) return FALSE;
 	jeu = j;
 	img = NULL;
 	envoyees = 0;
 	etat = CHARGEMENT;
-	decor_fondu_a(FALSE);                           /* retrait de la couche avant, à sa vitesse normale */
+	decor_fondu_a(FALSE);                           /* fondu : le fond s'efface, la couche avant passe sur le plan B */
 	return TRUE;
 }
 
@@ -89,7 +93,7 @@ static bool chargement(void)
    commencent 130 à 420 images avant que le boss soit repéré (relevé sous MAME, partie normale) : la couche avant
    du décor a le temps de sortir à sa vitesse normale (au plus ~120 images, stage 6) et les tuiles du boss d'être
    chargées : il arrive directement sur le plan. (Stages 1, 4, 5 : boss en sprites, rien à faire.) */
-static const u16 musiques_boss[][2] = { { 0x20, 2952 }, { 0x22, 2865 }, { 0x23, 2868 }, { 0x26, 2897 }, { 0x27, 2939 } };
+static const u16 musiques_boss[][2] = { { 0x20, 2952 }, { 0x22, 2865 }, { 0x23, 2868 }, { 0x25, 2910 }, { 0x26, 2897 }, { 0x27, 2939 } };
 void crs_plan_musique(u16 n)
 {
 	if (!crs_options.plan_boss || etat != LIBRE) return;
@@ -110,7 +114,7 @@ static inline u16 valeur(s16 ir, s16 ic)
 {
 	if (ir < 0 || ir >= (s16)img->rows || ic < 0 || ic >= (s16)img->cols) return 0;
 	u16 c = img->carte[ir * img->cols + ic];
-	return c ? c + tuile0 - 1 : 0;
+	return c ? (c + tuile0 - 1) | 0x8000 : 0;     /* priorité haute : devant les objets que le boss couvre */
 }
 
 /* tuiles du plan : celles de l'image visibles quand son coin est en (x0, y0) à l'écran ; neuf : tout réécrire */
@@ -191,9 +195,13 @@ static bool reconnait(const PlanImage *im, u16 nV, u16 n, u16 i0, u16 *idx)
 /* contrôle (lu sous MAME, CRS_RA_SONDE) : état << 12 | montré << 8 | image écrite dans le plan (0xFF : aucune) ;
    nombre d'appels */
 u16 crs_plan_sonde[2] __attribute__((used));
+/* priorité XSP (bits 0-5) de l'image montrée sur le plan, 0 si aucune : les objets de priorité inférieure sont
+   derrière le boss dans l'original, ils passent en sprites de priorité basse, derrière le plan (crs_spr.c) */
+u16 crs_plan_prio;
 static void plan_image(u16 nV);
 void crs_plan_image(u16 nV)
 {
+	crs_plan_prio = 0;
 	plan_image(nV);
 	crs_plan_sonde[0] = (etat << 12) | (montree << 8) | (img ? (u16)(img - plan_images) : 0xFF);
 	crs_plan_sonde[1]++;
@@ -285,6 +293,7 @@ static void plan_image(u16 nV)
 	if (img->rows <= LIGNES_DEFILE && (y0 >= 224 || y0 + (s16)(img->rows << 3) <= 0))
 		VDP_setVerticalScrollVSync(BG_A, (img->rows << 3) & 511);
 	else VDP_setVerticalScrollVSync(BG_A, -y0);
+	crs_plan_prio = o->attr & 0x3F;
 	/* objets de l'image retirés des sprites */
 	u16 d = nV;
 	for (u16 i = nV; i < n; i++)

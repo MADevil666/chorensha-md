@@ -29,6 +29,8 @@ typedef struct { s16 x, y; u16 numero, attr; } CrsObjet;
 extern CrsSprite crs_spr_tampon[];
 extern CrsObjet crs_obj_tampon[];
 extern CrsSprite *crs_spr_ptr;
+void crs_spr_mode_sh(bool sh);           /* priorité des sprites (table crs_spr_attr) et liens rognés */
+extern bool crs_spr_sh;                 /* shadow/highlight actif : sprites prioritaires, rognés au bord du HUD */
 extern CrsObjet *crs_obj_ptr;
 /* effets (impacts, débris, explosions, bombe : talons filtrés) : affichés en dernier */
 #define CRS_SPRE_MAX    128
@@ -75,6 +77,7 @@ typedef struct {
 	u16 plan_boss;          /* Mega Drive : boss final sur le plan A (crs_plan.c) */
 	u16 tourelles;          /* Mega Drive : tourelles du stage 5 pré-composées (crs_spr.c) : moins de clignotement,
 	                           ~5 % plus lent. Lu aussi par crs_talons.s (crs_options+36) */
+	u16 ombre;              /* Mega Drive : décor en shadow/highlight (couleurs sombres proches de l'original, decor.c) */
 } CrsOptions;
 void crs_effets(u16 niveau);
 extern CrsOptions crs_options;

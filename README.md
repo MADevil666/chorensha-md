@@ -80,8 +80,11 @@ Optional files, at the root (not in the repository):
 
 - A: shot, B: bomb, C: auto-fire, Start: pause.
 - CONFIGURE, MEGA DRIVE section: EFFECTS (FULL / LIGHT / MIN explosions), BOSS PLANE (large bosses drawn on a
-  background plane instead of sprites), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
-  5 % slower there). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
+  background plane instead of sprites, with the parts the original draws behind them kept behind; the far
+  background fades out while they are on screen and fades back in at the end-of-stage bonus count, except on
+  stage 3 where the front layer slides away and the far background stays), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
+  5 % slower there), SHADOW (background drawn with the VDP shadow mode: its dark tones, which normal Mega Drive
+  levels turn to black, come back; about 1 % slower). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
   chosen settings.
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
   (invincibility, starting stage, second loop, bullet and ship speed, boss only).
@@ -169,8 +172,11 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
 
 - A : tir, B : bombe, C : tir automatique, Start : pause.
 - CONFIGURE, partie MEGA DRIVE : EFFECTS (explosions FULL / LIGHT / MIN), BOSS PLANE (gros boss dessinés sur un
-  plan du décor plutôt qu'en sprites), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
-  clignotement, environ 5 % plus lent à cet endroit). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
+  plan du décor plutôt qu'en sprites, les pièces que l'original dessine derrière eux restant derrière ; le fond
+  s'efface en fondu pendant qu'ils sont là et revient au décompte des bonus de fin de stage, sauf au stage 3 où
+  la couche avant glisse hors de l'écran et le fond reste), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
+  clignotement, environ 5 % plus lent à cet endroit), SHADOW (décor affiché avec le mode shadow du VDP : ses tons
+  sombres, que les niveaux normaux de la Mega Drive mettent au noir, reviennent ; environ 1 % plus lent). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
   c'est mieux) montrent l'effet des réglages choisis.
 - Sur l'écran titre, haut haut bas bas gauche droite gauche droite donne accès, dans CONFIGURE, au menu caché
   d'origine (invincibilité, stage de départ, deuxième tour, vitesse des tirs ennemis et du vaisseau, boss seul).

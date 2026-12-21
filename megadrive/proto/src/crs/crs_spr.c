@@ -25,6 +25,8 @@ extern const u16 crs_spr_index[16][2048];
 u16 crs_spr_emet_obj(const CrsObjet *o, u16 n);
 u16 crs_spr_emet_spr(const CrsSprite *s, u16 n);
 void crs_spr_liens(VDPSprite *t, u16 n);
+void crs_spr_liens_sh(VDPSprite *t, u16 n);
+bool crs_spr_sh;                                /* shadow/highlight actif (decor.c) : sprites prioritaires, rognés au HUD */
 
 #define MAX_SPRITES     80              /* mode H40 */
 #define MAX_ENVOIS      32              /* motifs envoyés en VRAM par image (DMA) */
@@ -44,6 +46,14 @@ VDPSprite *crs_spr_out __attribute__((used));
 VDPSprite *crs_spr_out_fin __attribute__((used));
 
 static u16 cacheBase, cacheN, cacheTotal;
+static u16 prio;                                /* 0x8000 en shadow/highlight (sinon assombris par le décor) */
+void crs_spr_mode_sh(bool sh)
+{
+	crs_spr_sh = sh;
+	prio = sh ? 0x8000 : 0;
+	for (u16 b = 0; b < 256; b++)
+		crs_spr_attr[b] = TILE_ATTR_FULL(PAL0 + crs_spr_ligne_de[b & 15], sh, (b >> 7) & 1, (b >> 6) & 1, cacheBase);
+}
 u16 crs_spr_cacheN __attribute__((used));            /* = cacheN, pour crs_spr_a.s */
 static u16 aiguille, nEnvois, nConv, nDma;
 #define MAX_DMA         56              /* transferts par image (file DMA de SGDK : 80) */
@@ -115,13 +125,14 @@ void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 	/* clés à $FFFF jusqu'au bout du tableau : la recherche d'une paire (crs_spr_a.s) lit l'emplacement s + 1 */
 	for (u16 i = 0; i < 256; i++) { crs_spr_cleDe[i] = 0xFFFF; crs_spr_vuA[i] = 0x8000; }
 	/* octet haut des attributs X68000 : bit 7 = miroir V, bit 6 = miroir H, bits 3-0 = palette */
-	for (u16 b = 0; b < 256; b++)
-		crs_spr_attr[b] = TILE_ATTR_FULL(PAL2 + crs_spr_ligne_de[b & 15], FALSE, (b >> 7) & 1, (b >> 6) & 1, cacheBase);
+	crs_spr_mode_sh(crs_spr_sh);
 	aiguille = 0;
 	crs_spr_image = 0;
 	rotation = 0;
-	PAL_setPalette(PAL2, crs_spr_ligne0, DMA);
-	PAL_setPalette(PAL3, crs_spr_ligne1, DMA);
+	/* sprites sur PAL0-PAL1 : en shadow/highlight, les couleurs 14 et 15 de PAL3 sont des opérateurs pour les
+	   sprites (pas pour les plans) ; le décor prend donc PAL2-PAL3 (decor.c) */
+	PAL_setPalette(PAL0, crs_spr_ligne0, DMA);
+	PAL_setPalette(PAL1, crs_spr_ligne1, DMA);
 }
 
 /* met le motif (avec la palette) dans l'emplacement s du cache, envoi par DMA */
@@ -416,6 +427,10 @@ static bool __attribute__((noinline)) pre_objet(const CrsPreVar *v, const CrsObj
 	for (u16 i = 0; i < ns; i++) if (!ps[i]) besoin += crs_pre_spr[v->spr0 + i].n;
 	if (besoin)
 	{
+		/* sprites déjà en VRAM marqués vus d'abord : pre_charge ne doit pas reprendre l'emplacement d'un sprite
+		   de ce même objet (il resterait sans emplacement, et vuA[-1] serait écrit : cacheTotal) */
+		for (u16 i = 0; i < ns; i++)
+			if (ps[i]) { u16 *va = crs_spr_vuA + ps[i] - 1; for (u16 j = crs_pre_spr[v->spr0 + i].n; j; j--) *va++ = crs_spr_image; }
 		if (preBloque || preEnvois + besoin > PRE_ENVOIS || nEnvois + besoin > MAX_ENVOIS || preSlots + besoin > PRE_MAX)
 		{
 			crs_pre_compte[3]++;
@@ -425,13 +440,14 @@ static bool __attribute__((noinline)) pre_objet(const CrsPreVar *v, const CrsObj
 			if (!ps[i] && !pre_charge(v->spr0 + i)) { crs_pre_compte[3]++; return FALSE; }
 	}
 	u16 fh = (o->attr >> 14) & 1, fv = o->attr >> 15;
-	u16 base = TILE_ATTR_FULL(PAL2 + v->ligne, FALSE, fv, fh, cacheBase - 4);
+	u16 base = TILE_ATTR_FULL(PAL0 + v->ligne, FALSE, fv, fh, cacheBase - 4) | prio;
 	s16 ox = o->x, oy = o->y;
 	u16 img = crs_spr_image;
 	const CrsPreSpr *p = crs_pre_spr + v->spr0;
 	for (u16 i = ns; i; i--, p++, ps++)
 	{
 		u16 s = *ps;
+		if (!s) continue;                       /* par sécurité : jamais d'écriture hors de vuA */
 		u16 *va = crs_spr_vuA + s - 1;
 		for (u16 j = p->n; j; j--) *va++ = img;
 		s16 x = ox + p->dx[fh], y = oy + p->dy[fv];
@@ -570,7 +586,8 @@ static bool reprise(u16 nObj, u16 nSpr, const CrsObjet *obj, const CrsSprite *sp
 	return !debut || plage(0, debut, nObj, obj, spr) == 0xFFFF;
 }
 
-static u16 rotationE, rotationT, rotationO;
+static u16 rotationE, rotationT, rotationO, rotationD;
+extern u16 crs_plan_prio;
 #define RESERVE_O       24
 static u16 besoinO;     /* sprites réservés aux objets composés du jeu (crs_spr_affiche) */
 
@@ -621,6 +638,19 @@ void crs_spr_affiche(void)
 	}
 	crs_plan_image(nV);                             /* boss final sur le plan A (crs_plan.c) */
 	nObj = crs_nb_objets();
+	/* boss sur le plan (priorité haute) : les objets que l'original dessine derrière lui (priorité XSP inférieure)
+	   sont mis en fin de liste, dans le même ordre, et affichés en priorité basse, derrière le plan */
+	u16 nD = 0;
+	if (crs_plan_prio)
+		for (s16 i = nObj - 1; i >= (s16)nV; i--)
+			if ((crs_obj_tampon[i].attr & 0x3F) < crs_plan_prio)
+			{
+				CrsObjet o = crs_obj_tampon[i];
+				u16 fin = nObj - 1 - nD;
+				for (u16 k = i; k < fin; k++) crs_obj_tampon[k] = crs_obj_tampon[k + 1];
+				crs_obj_tampon[fin] = o;
+				nD++;
+			}
 	u16 reserve = nObj > nV ? besoinO : 0;
 	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES - reserve;
 	bool ok = TRUE;
@@ -656,7 +686,14 @@ void crs_spr_affiche(void)
 	if (ok && nObj > nV)
 	{
 		VDPSprite *debutO = crs_spr_out;
-		bool tout = groupe(nObj - nV, 0, crs_obj_tampon + nV, crs_spr_tampon, &rotationO);
+		u16 nF = nObj - nV - nD;
+		bool tout = !nF || groupe(nF, 0, crs_obj_tampon + nV, crs_spr_tampon, &rotationO);
+		if (tout && nD)
+		{
+			VDPSprite *dd = crs_spr_out;
+			tout = groupe(nD, 0, crs_obj_tampon + nV + nF, crs_spr_tampon, &rotationD);
+			for (; dd < crs_spr_out; dd++) dd->attribut &= 0x7FFF;
+		}
 		u16 pris = crs_spr_out - debutO;
 		if (!tout) { crs_spr_sature[3]++; besoinO = RESERVE_O; }
 		else besoinO = pris < RESERVE_O ? pris : RESERVE_O;
@@ -707,6 +744,7 @@ void crs_spr_affiche(void)
 		d->y = 0; d->size_link = 0; d->attribut = 0; d->x = 0;
 		nSpr = 1;
 	}
+	else if (crs_spr_sh) crs_spr_liens_sh(d, nSpr);
 	else crs_spr_liens(d, nSpr);
 	VDP_updateSprites(nSpr, DMA_QUEUE);
 	crs_spr_envois = nEnvois; crs_spr_ndma = nDma;

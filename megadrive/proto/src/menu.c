@@ -9,7 +9,7 @@
 	- CONFIGURE (F_00238c) : réglages d'origine qui ont un sens sur Mega Drive (GAME LEVEL, boutons, MUTE SE,
 	  MUTE BGM, SE TEST, MUSIC TEST), HI-SCORES (remise à zéro de la table des scores : deux appuis sur A), ceux du menu caché « kakushi mode » (F_0029b8 : MUTEKI, STAGE, ACCHO,
 	  TD_SPEED, JK_SPEED, BOSS_ONLY ; même pas) et ceux du portage (POWER, EFFECTS, BOSS PLANE : boss final sur le plan A, crs_plan.c ;
-	  TURRETS : tourelles du stage 5 pré-composées), avec des jauges NO FLICKER / SPEED / QUALITY (vert = mieux).
+	  TURRETS : tourelles du stage 5 pré-composées ; SHADOW : décor en shadow/highlight, decor.c), avec des jauges NO FLICKER / SPEED / QUALITY (vert = mieux).
 	  Libellés du menu caché rendus lisibles : MUTEKI [on]/[off] (invincibilité), STAGE 1 à 7, ACCHO = 2ND LOOP
 	  [on]/[off] (deuxième tour), TD_SPEED = BULLET SPEED (vitesse des tirs ennemis : TD = teki-dan, elle met à
 	  l'échelle la table des vitesses lue par les tirs, F_005170), JK_SPEED = SHIP SPEED (vitesse du vaisseau :
@@ -76,7 +76,7 @@ static void logo(s16 y)
 				logoMd[i].x = 128 + LOGO_MD_X + s[0];
 				logoMd[i].y = 128 + LOGO_MD_Y + y + s[1];
 				logoMd[i].size_link = SPRITE_SIZE(s[2], s[3]) << 8;
-				logoMd[i].attribut = TILE_ATTR_FULL(s[4], FALSE, FALSE, FALSE, tuileLogoMd + s[5]);
+				logoMd[i].attribut = TILE_ATTR_FULL(s[4] ^ 2, FALSE, FALSE, FALSE, tuileLogoMd + s[5]);
 			}
 			crs_spr_supp = logoMd;
 			crs_spr_nsupp = LOGO_MD_SPRITES;
@@ -139,13 +139,14 @@ static void credits(void)
 enum {
 	C_NIVEAU, C_BOUTONS, C_MUET_SE, C_MUET_BGM, C_SE, C_MUSIQUE, C_RAZ,
 	C_MUTEKI, C_STAGE, C_ACCHO, C_TD, C_JK, C_BOSS,
-	C_PUISSANCE, C_EFFETS, C_PLAN, C_TOURELLES, C_SORTIE, C_NB
+	C_PUISSANCE, C_EFFETS, C_PLAN, C_TOURELLES, C_OMBRE, C_SORTIE, C_NB
 };
-static const u8 lignes[C_NB] = { 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26 };
+/* une ligne vide sous le titre et avant EXIT ; tout le texte en colonne 7 (les jauges finissent en colonne 38) */
+static const u8 lignes[C_NB] = { 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 27 };
 static const char * const noms[C_NB] = {
 	"GAME LEVEL", "", "MUTE SE", "MUTE BGM", "SE TEST    0x", "MUSIC TEST 0x", "HI-SCORES",
 	"MUTEKI", "STAGE", "2ND LOOP", "BULLET SPEED", "SHIP SPEED", "BOSS ONLY",
-	"POWER", "EFFECTS", "BOSS PLANE", "TURRETS", "exit"
+	"POWER", "EFFECTS", "BOSS PLANE", "TURRETS", "SHADOW", "exit"
 };
 static u16 seTest, musiqueTest;
 static u16 razEtat;            /* HI-SCORES : 0 [reset], 1 [sure?], 2 [done] */
@@ -177,16 +178,16 @@ static void valeur(u16 i)
 	CrsOptions *o = &crs_options;
 	char v[16];
 	const char *t = v;
-	u16 x = 21;
+	u16 x = 20;
 	switch (i)
 	{
-	case C_NIVEAU: t = o->niveau_jeu ? "[impossible]" : "[normal]    "; x = 19; break;
-	case C_BOUTONS: t = o->boutons ? "SHOT=B BOMB=A AUTO=C" : "SHOT=A BOMB=B AUTO=C"; x = 8; break;
+	case C_NIVEAU: t = o->niveau_jeu ? "[impossible]" : "[normal]    "; x = 18; break;
+	case C_BOUTONS: t = o->boutons ? "SHOT=B BOMB=A AUTO=C" : "SHOT=A BOMB=B AUTO=C"; x = 7; break;
 	case C_MUET_SE: t = o->muet_se ? "[on] " : "[off]"; break;
 	case C_MUET_BGM: t = o->muet_bgm ? "[on] " : "[off]"; break;
 	case C_SE: hexa(v, seTest, 2); break;
 	case C_MUSIQUE: hexa(v, musiqueTest, 2); break;
-	case C_RAZ: t = razEtat == 0 ? "[reset]" : razEtat == 1 ? "[sure?]" : "[done] "; x = 19; break;
+	case C_RAZ: t = razEtat == 0 ? "[reset]" : razEtat == 1 ? "[sure?]" : "[done] "; x = 18; break;
 	case C_MUTEKI: t = o->muteki ? "[on] " : "[off]"; break;
 	case C_STAGE: t = "[ ]"; break;                             /* chiffre rouge posé après */
 	case C_ACCHO: t = o->suite[2] >> 4 ? "[on] " : "[off]"; break;
@@ -197,14 +198,15 @@ static void valeur(u16 i)
 	case C_EFFETS: t = effets[o->effets]; break;
 	case C_PLAN: t = o->plan_boss ? "[on] " : "[off]"; break;
 	case C_TOURELLES: t = o->tourelles ? "[merged]" : "[normal]"; break;
+	case C_OMBRE: t = o->ombre ? "[on] " : "[off]"; break;
 	default: return;
 	}
-	if (i == C_SE || i == C_MUSIQUE || (i >= C_MUTEKI && i <= C_BOSS)) x = 21;
+	if (i == C_SE || i == C_MUSIQUE || (i >= C_MUTEKI && i <= C_BOSS)) x = 20;
 	hud_ecrit(x, ligne(i), t);
 	if (i == C_STAGE) hud_nombre_rouge(x + 1, ligne(i), o->suite[2] & 15);
 }
 
-/* jauges des réglages MEGA DRIVE (à droite, colonnes 30 à 39) : NO FLICKER (peu de sprites qui clignotent), SPEED
+/* jauges des réglages MEGA DRIVE (à droite, colonnes 29 à 38) : NO FLICKER (peu de sprites qui clignotent), SPEED
    (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. Points retirés d'après les mesures
    sous MAME (2026-12-21, partie identique au pilote automatique) :
    - EFFECTS, stage 5 : FULL / LIGHT / MIN = 7664 / 7515 / 7372 images vidéo, table pleine 3120 / 2081 / 1753,
@@ -212,7 +214,9 @@ static void valeur(u16 i)
      presque rien ;
    - BOSS PLANE, boss final : OFF 7883 images contre 7327 (+7,6 %), objets coupés 1458 contre 229, sprites du jeu
      615 contre 287 ; ON : pas d'éclair quand le boss est touché, couche avant du décor retirée pendant le boss ;
-   - TURRETS, stage 5 : MERGED 7930 images contre 7515 (+5,5 %), sprites du jeu coupés 281 contre 579. */
+   - TURRETS, stage 5 : MERGED 7930 images contre 7515 (+5,5 %), sprites du jeu coupés 281 contre 579 ;
+   - SHADOW, stage 5 : ON 7609 images contre 7530 (+1 %, pas de point retiré), lignes saturées 644 contre 703 ;
+     OFF : tons sombres du décor perdus (fond du stage 1 presque noir). */
 #define JAUGE           5
 static void jauges(void)
 {
@@ -221,26 +225,26 @@ static void jauges(void)
 	const CrsOptions *o = &crs_options;
 	s16 f = JAUGE - effetsF[o->effets] - (o->plan_boss ? 0 : 2) - (o->tourelles ? 0 : 1);
 	s16 s = JAUGE - effetsS[o->effets] - (o->plan_boss ? 0 : 3) - (o->tourelles ? 2 : 0);
-	s16 q = JAUGE - effetsQ[o->effets] - (o->plan_boss ? 1 : 0);
+	s16 q = JAUGE - effetsQ[o->effets] - (o->plan_boss ? 1 : 0) - (o->ombre ? 0 : 1);
 	if (menu_code_ok)
 	{
 		/* menu complet : à droite des réglages MEGA DRIVE */
-		hud_ecrit(30, 21, "no flicker");
-		hud_points(30, 22, f < 0 ? 0 : f, JAUGE);
-		hud_ecrit(30, 23, "speed");
-		hud_points(30, 24, s < 0 ? 0 : s, JAUGE);
-		hud_ecrit(30, 25, "quality");
-		hud_points(30, 26, q < 0 ? 0 : q, JAUGE);
+		hud_ecrit(29, 20, "no flicker");
+		hud_points(29, 21, f < 0 ? 0 : f, JAUGE);
+		hud_ecrit(29, 22, "speed");
+		hud_points(29, 23, s < 0 ? 0 : s, JAUGE);
+		hud_ecrit(29, 24, "quality");
+		hud_points(29, 25, q < 0 ? 0 : q, JAUGE);
 	}
 	else
 	{
 		/* sans le menu caché : en dessous, alignées sur les réglages */
-		hud_ecrit(8, 21, "no flicker");
-		hud_points(21, 21, f < 0 ? 0 : f, JAUGE);
-		hud_ecrit(8, 22, "speed");
-		hud_points(21, 22, s < 0 ? 0 : s, JAUGE);
-		hud_ecrit(8, 23, "quality");
-		hud_points(21, 23, q < 0 ? 0 : q, JAUGE);
+		hud_ecrit(7, 21, "no flicker");
+		hud_points(20, 21, f < 0 ? 0 : f, JAUGE);
+		hud_ecrit(7, 22, "speed");
+		hud_points(20, 22, s < 0 ? 0 : s, JAUGE);
+		hud_ecrit(7, 23, "quality");
+		hud_points(20, 23, q < 0 ? 0 : q, JAUGE);
 	}
 }
 
@@ -286,6 +290,7 @@ static void modifie(u16 i, s16 d)
 	case C_EFFETS: o->effets = (o->effets + (d < 0 ? CRS_EFFETS_NB - 1 : 1)) % CRS_EFFETS_NB; break;
 	case C_PLAN: o->plan_boss ^= 1; break;
 	case C_TOURELLES: o->tourelles ^= 1; break;
+	case C_OMBRE: o->ombre ^= 1; break;
 	}
 	if (i != C_SE && i != C_MUSIQUE) son_direct(0x40);
 }
@@ -295,12 +300,12 @@ static void configure(void)
 	logo(-1);
 	hud_plein_ecran();
 	hud_ecrit(12, 2, "configure");
-	if (menu_code_ok) hud_ecrit(8, 13, "-- kakushi mode --");
-	hud_ecrit(8, menu_code_ok ? 21 : 13, "-- mega drive --");
+	if (menu_code_ok) hud_ecrit(7, 12, "-- kakushi mode --");
+	hud_ecrit(7, menu_code_ok ? 20 : 12, "-- mega drive --");
 	for (u16 i = 0; i < C_NB; i++)
 	{
 		if (!visible(i)) continue;
-		hud_ecrit(8, ligne(i), noms[i]);
+		hud_ecrit(7, ligne(i), noms[i]);
 		valeur(i);
 	}
 	jauges();
@@ -309,7 +314,7 @@ static void configure(void)
 	valeur(C_RAZ);
 	while (TRUE)
 	{
-		for (u16 i = 0; i < C_NB; i++) if (visible(i)) hud_ecrit(7, ligne(i), i == choix ? CURSEUR : " ");
+		for (u16 i = 0; i < C_NB; i++) if (visible(i)) hud_ecrit(6, ligne(i), i == choix ? CURSEUR : " ");
 		SYS_doVBlankProcess();
 		u16 a = lit_appui();
 		if (!a) continue;

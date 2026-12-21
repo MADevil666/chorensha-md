@@ -73,7 +73,7 @@ def main(xsp, res, entete, *extra):
     pals = [np.array(load_pal(f), dtype=np.float64) for f in sorted(glob.glob(os.path.join(xsp, "bg_*.pal")))]
     pals += [np.array(load_pal(f), dtype=np.float64) for f in extra]
     ref = pals[-1] if extra else np.array(load_pal(os.path.join(xsp, "bg_fb_nw.pal")), dtype=np.float64)
-    genere(xsp, "map.chp", "bg_pcg.sp", pals, ref, os.path.join(res, "bg_chips.png"), entete, "decor_pal")
+    genere(xsp, "map.chp", "bg_pcg.sp", pals, ref, os.path.join(res, "bg_chips.png"), entete, "decor_pal", sombre=True)
     # fin du jeu (« the real world », banque 1 du décor : end.chp / end_pcg.sp) : palette fondue de bg_dark vers
     # bg_lite (L_00d980) ; jeu de blocs et emplacements à part, chargés à la place de ceux des stages (decor.c)
     sombre = np.array(load_pal(os.path.join(xsp, "bg_dark.pal")), dtype=np.float64)
@@ -83,8 +83,14 @@ def main(xsp, res, entete, *extra):
            os.path.join(os.path.dirname(entete), "decor_fin_pal.h"), "decor_fin_pal")
 
 
-def genere(xsp, chp_nom, pcg_nom, pals, ref, png, entete, prefixe):
-    feat = np.concatenate([p * 7 / 255 for p in pals], axis=1)          # (256, 3 * n) dans l'échelle 0..7
+def echelle(p, sombre):
+    """couleurs 0..255 -> échelle de regroupement : 0..7 en niveaux normaux ; avec sombre (décor des stages,
+    affiché en shadow : niveaux 0 29 52 70 87 101 116 130), 0..7 sur 0..130, plafonné un peu au-dessus"""
+    return np.minimum(p, 160) * 7 / 130 if sombre else p * 7 / 255
+
+
+def genere(xsp, chp_nom, pcg_nom, pals, ref, png, entete, prefixe, sombre=False):
+    feat = np.concatenate([echelle(p, sombre) for p in pals], axis=1)   # (256, 3 * n)
 
     chips = chips_index(xsp, chp_nom, pcg_nom)
     poids_bloc = usage_blocs(xsp)
@@ -126,7 +132,7 @@ def genere(xsp, chp_nom, pcg_nom, pals, ref, png, entete, prefixe):
     # erreur par palette (échelle 0..7, par point)
     rapport = []
     for k, p in enumerate(pals):
-        f = p * 7 / 255
+        f = echelle(p, sombre)
         e = tot = 0.0
         for L in range(2):
             for s in range(K):

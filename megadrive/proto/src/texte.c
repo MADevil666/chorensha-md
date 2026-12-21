@@ -12,12 +12,13 @@
 	   pris à la demande et rendu quand le texte change.
 */
 #include "texte.h"
+#include "decor.h"
 #include "crs/crs.h"
 #include "crs/crs_spr_pal.h"
 
 extern const u8 crs_police[];           /* 128 caractères x 32 octets, couleurs X68000 */
 
-#define PAL_TEXTE       (PAL2 + crs_spr_ligne_de[0])
+#define PAL_TEXTE       (PAL0 + crs_spr_ligne_de[0])
 #define LIGNE0          2               /* première ligne X68000 visible (l'écran Mega Drive commence 16 lignes plus bas) */
 #define LIGNES          28
 #define COLONNES        32
@@ -169,6 +170,10 @@ static void car(s16 x, s16 y, char c)
 
 void texte_ecrit(s16 x, s16 y, const char *s)
 {
+	/* « bomber bonus », « shield bonus », « zanki  bonus » : décompte de fin de stage, le fond du décor revient
+	   s'il a été retiré pour un boss sur le plan A */
+	for (const char *q = s; *q; q++)
+		if (q[0] == 'b' && q[1] == 'o' && q[2] == 'n' && q[3] == 'u' && q[4] == 's') { decor_bonus(); break; }
 	s16 x0 = x;
 	for (; *s; s++)
 	{

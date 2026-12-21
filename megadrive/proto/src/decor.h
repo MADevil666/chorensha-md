@@ -14,7 +14,11 @@ void decor_image(void);                        /* F_0056ae : une image de logiqu
 void decor_affiche(void);                      /* registres de défilement vertical */
 void decor_plan_a(bool pris);
 void decor_fondu_a(bool visible);           /* dissolution de la couche 0 (avant / après un boss sur le plan A) */
-bool decor_fondu_fini(void);                  /* plan A pris par le boss final (crs_plan.c) : couche 0 suspendue */
-u16  decor_tuiles(void);                        /* nombre de tuiles chargées par decor_init */
+bool decor_fondu_fini(void);
+void decor_bonus(void);                       /* décompte de fin de stage : le fond revient (texte.c) */                  /* plan A pris par le boss final (crs_plan.c) : couche 0 suspendue */
+u16  decor_tuiles(void);
+void decor_sh(bool permis);                    /* shadow/highlight permis (en jeu seulement) */
+void decor_vbl(void);                          /* au retour de trame : registre du mode shadow/highlight */
+extern volatile u16 decor_sans_sh;                      /* 1 : jamais de shadow/highlight */
 
 #endif

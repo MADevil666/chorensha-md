@@ -50,7 +50,7 @@ u16 crs_mem_libre __attribute__((used));        /* contrôle : tas SGDK libre ap
    [3] = chargements refusés << 16 | ligne V lue après le vidage (MAME fait la DMA instantanément : indicatif) */
 extern u16 crs_spr_envois, crs_spr_ndma, crs_spr_refus;
 u32 crs_dma_mesure[4] __attribute__((used));
-static void crs_dma_vbl(void) { crs_dma_mesure[3] = (crs_dma_mesure[3] & 0xFFFF0000) | GET_VCOUNTER; }
+static void crs_dma_vbl(void) { decor_vbl(); crs_dma_mesure[3] = (crs_dma_mesure[3] & 0xFFFF0000) | GET_VCOUNTER; }
 
 int main(bool hardReset)
 {
@@ -61,9 +61,9 @@ int main(bool hardReset)
 	intro_sega();                                    /* logo SEGA et jingle (intro.c) ; rend l'écran coupé */
 	VDP_setPlaneSize(32, 64, TRUE);
 
-	/* palettes : PAL0-PAL1 décor, PAL2-PAL3 sprites (crs_spr_init) */
-	PAL_setPalette(PAL0, pal_bg.data, DMA);
-	PAL_setPalette(PAL1, pal_bg.data + 16, DMA);
+	/* palettes : PAL0-PAL1 sprites (crs_spr_init), PAL2-PAL3 décor */
+	PAL_setPalette(PAL2, pal_bg.data, DMA);
+	PAL_setPalette(PAL3, pal_bg.data + 16, DMA);
 	VDP_setBackgroundColor(0);
 
 	SYS_disableInts();
@@ -83,6 +83,7 @@ int main(bool hardReset)
 	bool pause = FALSE;
 	u16 mode = titre();
 	lance(mode);
+	decor_sh(TRUE);
 	u16 ancien = JOY_readJoypad(JOY_1);
 	while (TRUE)
 	{
@@ -114,14 +115,17 @@ int main(bool hardReset)
 			if (mode != CRS_DEMO)
 			{
 				for (u16 k = 0; k < 120; k++) SYS_doVBlankProcess();
+				decor_sh(FALSE);
 				crs_fin_partie();
 			}
 			fin = TRUE;
 		}
 		if (fin)
 		{
+			decor_sh(FALSE);
 			mode = titre();
 			lance(mode);
+			decor_sh(TRUE);
 			ancien = JOY_readJoypad(JOY_1);
 			continue;
 		}

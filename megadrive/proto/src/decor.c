@@ -18,6 +18,7 @@
 #include "resources.h"
 #include "crs/crs.h"
 #include "decor_pal.h"
+#include "decor_inv.h"
 #include "decor_fin_pal.h"
 
 #define MAP_ROWS        1024         /* hauteur des cartes en blocs de 32 px */
@@ -40,28 +41,46 @@ static const u8 *cartes[2];
 static VDPPlane plans[2];
 static u8 cache[2][256];             /* D_090262 : bloc déjà dessiné à chaque place de l'anneau */
 static u16 base;                     /* index VRAM de la première tuile des blocs */
+#define PAL_DECOR       0x4000       /* lignes PAL2-PAL3 (les tuiles des blocs sont en PAL0-PAL1) */
 static u16 bloc[16];
 static u16 jeu;                      /* blocs en VRAM : 0 = stages (map.chp), 1 = fin du jeu (end.chp) */
 static const Image *const images[2] = { &img_bg_chips, &img_bg_fin };
 
 static bool planA;                   /* plan A pris par crs_plan.c : la couche 0 n'y est plus dessinée */
 
-/* Retrait de la couche 0 avant un boss sur le plan A (crs_plan.c) : le reste de l'anneau est effacé et les blocs
-   qui arrivent sont dessinés vides, la couche sort donc par le bas à sa vitesse de défilement normale. Elle reste
-   retirée jusqu'au début du stage suivant (D_04a0ee change), même quand le boss repasse un moment en sprites ;
-   elle revient alors de même, par le haut, à sa vitesse normale. Seul cas d'appoint : couche arrêtée, poussée
-   d'un pixel par image (decal : décalage du défilement vertical en 1/16 px, < 0 : vers le bas). */
+/* Boss sur le plan A (crs_plan.c) : c'est le fond (couche 1, plan B) qui s'efface, la couche avant reste.
+   Les deux couches partagent leurs blocs et leurs 2 lignes de palette (une ligne par couche doublerait les tuiles
+   du décor en VRAM) : tout le décor s'éteint en fondu, la couche avant passe sur le plan B pendant le noir
+   (« inverse » : le fond n'est plus dessiné), puis elle seule revient en fondu ; le plan A est alors libre pour le
+   boss, par-dessus. Retour au décompte de fin de stage (texte « bonus » du jeu, decor_bonus) ou, à défaut, au
+   début du stage suivant : même fondu en sens inverse, chaque couche retrouvant son plan.
+   En inverse, pas de shadow/highlight : le boss sur le plan A doit garder ses couleurs (voir sh_maj). */
+#define LUM_MAX         16
+enum { F_RIEN, F_SORT, F_ENTRE, F_RSORT, F_RENTRE };
+static u8 phase;
+static u16 lum = LUM_MAX;            /* luminosité du décor (palette), 0..16 */
+static bool sortie;                  /* fond retiré (ou en cours) : jusqu'au bonus ou au stage suivant */
+static bool inverse;                 /* couche 0 sur le plan B, couche 1 non dessinée */
+static u16 stageVu;
+/* Stage 3 : ancienne méthode, le fond reste. Le reste de l'anneau de la couche avant est effacé et les blocs qui
+   arrivent sont dessinés vides : elle sort par le bas à sa vitesse de défilement normale (couche arrêtée : poussée
+   d'un pixel par image, decal en 1/16 px). Retour au bonus (ou au stage suivant), par le haut, de même. */
 #define RETIREE         232          /* lignes à défiler : l'écran (224) et la rangée de tuiles du haut */
 #define ARRET           30           /* images sans défilement avant la poussée d'appoint */
-static s16 decal;
-static bool sortie;                  /* retrait demandé (ou fait) : jusqu'au stage suivant */
+static bool glisse;                  /* retrait en cours par glissement (stage 3) */
 static bool vide;                    /* blocs de la couche 0 dessinés vides */
-static bool fini;                    /* couche entièrement sortie de l'écran */
-static s16 ecran0, ecranAvant;       /* ECRAN(0) au début du retrait, à l'image précédente */
-static u16 arret, stageVu;
+static bool fini;                    /* couche 0 entièrement sortie de l'écran */
+static bool rappel;                  /* retour demandé (bonus), fait dès que le plan A est rendu */
+static s16 decal, ecran0, ecranAvant;
+static u16 arret;
+static void redessine(void);
+static void sh_maj(void);
+static void palette(void);
+
 static void dessine_bloc(u16 i, u16 col, u16 tranche, s16 rang)
 {
-	if (i == 0 && planA) return;                 /* son cache reste tel quel : tout est redessiné au retour */
+	if (i == 0 && planA && !inverse) return;     /* son cache reste tel quel : tout est redessiné au retour */
+	if (i == 1 && inverse) return;
 	u16 id = cartes[i][((rang & (MAP_ROWS - 1)) << 3) + col];
 	u8 *c = &cache[i][(((tranche + 2) & 15) << 4) + col];
 	if (*c == id) return;
@@ -72,9 +91,19 @@ static void dessine_bloc(u16 i, u16 col, u16 tranche, s16 rang)
 	for (u16 r = 0; r < 4; r++)
 	{
 		const u16 *src = tm + (ty + r) * 32 + tx;
-		for (u16 k = 0; k < 4; k++) *p++ = (i == 0 && vide) ? 0 : src[k] + base;
+		for (u16 k = 0; k < 4; k++) *p++ = (i == 0 && vide) ? 0 : src[k] + base + PAL_DECOR;
 	}
 	VDP_setTileMapDataRect(plans[i], bloc, col << 2, tranche << 2, 4, 4, 4, CPU);
+}
+
+/* couche 0 sur le plan B (inv) ou à sa place ; écran noir (lum = 0) */
+static void bascule(bool inv)
+{
+	inverse = inv;
+	plans[0] = inv ? BG_B : BG_A;
+	if (!planA) VDP_clearTileMapRect(BG_A, 0, 0, 32, 64);
+	redessine();
+	sh_maj();
 }
 
 /* efface n rangées de tuiles de la couche 0 à partir de la rangée debut sous le haut de l'écran (anneau de 64
@@ -90,19 +119,19 @@ static void efface_rangees(u16 debut, u16 n)
 	}
 }
 
-/* retour de la couche 0 (début du stage suivant) : les blocs suivants sont dessinés normalement ; ceux déjà
-   dessinés vides au-dessus de l'écran laissent une courte bande vide avant le décor, qui entre par le haut */
-static void revient(void)
-{
-	sortie = vide = fini = FALSE;
-	decal = 0;                                   /* écran vide : saut invisible */
-	memset(cache[0], 0xFF, sizeof(cache[0]));
-}
-
+/* retour de la couche 0 par glissement : les blocs suivants sont dessinés normalement ; ceux déjà dessinés vides
+   au-dessus de l'écran laissent une courte bande vide avant le décor, qui entre par le haut */
 static void pas_retrait(void)
 {
-	if (!sortie || planA) return;
-	if ((u16)CRS_W(CRS_OFF_niveau) != stageVu) { revient(); return; }
+	if (planA) return;
+	if (rappel || (u16)CRS_W(CRS_OFF_niveau) != stageVu)
+	{
+		sortie = glisse = vide = fini = rappel = FALSE;
+		decal = 0;                               /* écran vide : saut invisible */
+		memset(cache[0], 0xFF, sizeof(cache[0]));
+		sh_maj();
+		return;
+	}
 	if (fini) return;
 	if ((s16)(((ecran0 - ECRAN(0)) & 511) - (decal >> 4)) >= RETIREE) { fini = TRUE; return; }
 	if (ECRAN(0) != ecranAvant) arret = 0;
@@ -110,22 +139,66 @@ static void pas_retrait(void)
 	ecranAvant = ECRAN(0);
 }
 
-/* retrait de la couche 0 (visible = FALSE) ; son retour se fait seul, au début du stage suivant */
+static void pas_fondu(void)
+{
+	if (glisse) { pas_retrait(); return; }
+	if (sortie && phase != F_RSORT && (u16)CRS_W(CRS_OFF_niveau) != stageVu) phase = F_RSORT;
+	u16 avant = lum;
+	switch (phase)
+	{
+	case F_SORT:
+		if (lum) lum--;
+		else { bascule(TRUE); phase = F_ENTRE; }
+		break;
+	case F_ENTRE:
+		if (lum < LUM_MAX) lum++;
+		else phase = F_RIEN;
+		break;
+	case F_RSORT:
+		if (lum) lum--;
+		else if (!planA) { sortie = FALSE; bascule(FALSE); phase = F_RENTRE; }
+		break;
+	case F_RENTRE:
+		if (lum < LUM_MAX) lum++;
+		else phase = F_RIEN;
+		break;
+	}
+	if (lum != avant) palette();
+}
+
+/* retrait du fond (visible = FALSE) ; son retour se fait seul (bonus, stage suivant) */
 void decor_fondu_a(bool visible)
 {
 	if (visible || sortie) return;
-	sortie = vide = TRUE;
-	fini = FALSE;
+	sortie = TRUE;
+	stageVu = CRS_W(CRS_OFF_niveau);
+	if ((stageVu & 15) != 3) { phase = F_SORT; return; }
+	glisse = vide = TRUE;
+	fini = rappel = FALSE;
 	ecran0 = ecranAvant = ECRAN(0);
 	arret = 0;
-	stageVu = CRS_W(CRS_OFF_niveau);
 	efface_rangees(29, 35);                      /* tout sauf les 29 rangées visibles */
 	/* Les 29 rangées visibles gardent leur décor : elles sortent par le bas puis, l'anneau tournant, reviennent
 	   par le haut. Le bloc vide qui y est dessiné serait sauté s'il porte le même numéro que l'ancien (décor
 	   répétitif) : l'ancien morceau réapparaîtrait. Cache entièrement oublié : tout bloc qui arrive est réécrit. */
 	memset(cache[0], 0xFF, sizeof(cache[0]));
 }
-bool decor_fondu_fini(void) { return sortie && fini; }
+/* plan A libre pour le boss : couche avant passée sur le plan B */
+bool decor_fondu_fini(void) { return sortie && (glisse ? fini : inverse); }
+/* décompte de fin de stage (texte.c) : le fond revient */
+void decor_bonus(void)
+{
+	if (glisse) rappel = TRUE;
+	else if (sortie && phase != F_RSORT) phase = F_RSORT;
+}
+static void raz_fondu(void)
+{
+	sortie = inverse = glisse = vide = fini = rappel = FALSE;
+	decal = 0;
+	phase = F_RIEN;
+	lum = LUM_MAX;
+	plans[0] = BG_A;
+}
 void decor_init(u16 tileBase)
 {
 	base = tileBase;
@@ -164,7 +237,7 @@ void decor_remplit(void)
 {
 	if (BANQUE != 0) return;
 	charge_jeu(0);
-	decal = 0; sortie = vide = fini = FALSE;
+	raz_fondu();
 	redessine();
 }
 
@@ -216,10 +289,10 @@ void decor_image(void)
 	{
 		/* fin du jeu : passage à la banque 1, déjà remplie sur X68000 à cet instant (même curseur qu'au début) */
 		charge_jeu(BANQUE);
-		decal = 0; sortie = vide = fini = FALSE;
+		raz_fondu();
 		redessine();
 	}
-	pas_retrait();
+	pas_fondu();
 	couche_image(0);
 	couche_image(1);
 }
@@ -231,8 +304,45 @@ void decor_image(void)
 #define PAL_TRAVAIL     CRS_OFF_X68(0x4a11c)
 #define PAL_DRAPEAU     CRS_OFF_X68(0x4a11a)
 
-/* composante X68000 5 bits -> Mega Drive 3 bits (niveau le plus proche) */
+/* composante X68000 5 bits -> Mega Drive 3 bits (niveau le plus proche) ; niveaux normaux 0 52 87 116 144 172
+   206 255, niveaux assombris par le shadow 0 29 52 70 87 101 116 130 (le décor du jeu est sombre : 98 % de ses
+   pixels sont sous 130, et les niveaux 29 et 70 rendent les teintes du fond que les niveaux normaux mettaient
+   au noir) */
 static const u8 v5_3[32] = { 0,0,0,0,1,1,1,1,1,2,2,2,2,3,3,3,4,4,4,4,5,5,5,6,6,6,6,6,6,7,7,7 };
+static const u8 v5_sh[32] = { 0,0,1,1,1,2,2,2,3,3,4,4,5,5,6,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7 };
+
+/* Shadow/highlight : en jeu seulement (pas dans les menus : il grisait le logo), et pas quand un boss occupe
+   le plan A (ses tuiles prioritaires rendraient le fond à pleine intensité autour de lui) ni pour « the real
+   world » (décor clair). Tout le décor est en priorité basse, donc assombri ; les sprites passent en priorité
+   haute (crs_spr_liens_sh), le HUD (window) l'est déjà. */
+volatile u16 decor_sans_sh __attribute__((used));                 /* 1 : jamais de shadow/highlight */
+static bool shPermis, sh;
+static volatile u8 shVbl;            /* 0x80 | mode à écrire au retour de trame */
+static bool imiteVu;
+static void sh_maj(void)
+{
+	bool v = shPermis && crs_options.ombre && !decor_sans_sh && !planA && !inverse && jeu == 0;
+	/* sprites en priorité haute (et rognés au bord du HUD) : en shadow, et avec un boss sur le plan A, dont les
+	   tuiles sont en priorité haute (crs_plan.c) */
+	bool haut = v || (shPermis && planA);
+	if (haut != crs_spr_sh) crs_spr_mode_sh(haut);
+	bool im = !v && shPermis && crs_options.ombre && !decor_sans_sh && jeu == 0;
+	if (im != imiteVu) { imiteVu = im; if (v == sh) palette(); }
+	if (v == sh) return;
+	sh = v;
+	shVbl = 0x80 | v;
+	palette();
+}
+void decor_sh(bool permis)
+{
+	shPermis = permis;
+	sh_maj();
+	if (!permis) { shVbl = 0; VDP_setHilightShadow(0); }
+}
+void decor_vbl(void)
+{
+	if (shVbl) { VDP_setHilightShadow(shVbl & 1); shVbl = 0; }
+}
 
 static void palette(void)
 {
@@ -243,6 +353,9 @@ static void palette(void)
 	const u16 *debut = jeu ? decor_fin_pal_debut : decor_pal_debut;
 	const u8 *index = jeu ? decor_fin_pal_index : decor_pal_index;
 	const u16 *poids = jeu ? decor_fin_pal_poids : decor_pal_poids;
+	/* shadow choisi mais suspendu (boss sur le plan A) : couleurs les plus proches de celles du décor en shadow
+	   (decor_inv.h), et non de la palette d'origine, pour que la couche avant change le moins possible */
+	bool imite = !sh && shPermis && crs_options.ombre && !decor_sans_sh && jeu == 0;
 	for (u16 e = 0; e < 30; e++)
 	{
 		u16 r = 0, g = 0, b = 0;
@@ -253,14 +366,18 @@ static void palette(void)
 			r += ((c >> 6) & 31) * w;
 			b += ((c >> 1) & 31) * w;
 		}
-		r = v5_3[(r + 128) >> 8]; g = v5_3[(g + 128) >> 8]; b = v5_3[(b + 128) >> 8];
+		const u8 *t = (sh || imite) ? v5_sh : v5_3;
+		r = t[(r + 128) >> 8]; g = t[(g + 128) >> 8]; b = t[(b + 128) >> 8];
+		if (imite) { u16 v = decor_inv[(r << 6) | (g << 3) | b]; r = v >> 6; g = (v >> 3) & 7; b = v & 7; }
+		if (lum < LUM_MAX) { r = (r * lum + 8) >> 4; g = (g * lum + 8) >> 4; b = (b * lum + 8) >> 4; }
 		md[e < 15 ? e + 1 : e + 2] = (b << 9) | (g << 5) | (r << 1);
 	}
-	PAL_setColors(0, md, 32, DMA_QUEUE);
+	PAL_setColors(32, md, 32, DMA_QUEUE);
 }
 
 void decor_affiche(void)
 {
+	sh_maj();
 	if (CRS_W(PAL_DRAPEAU))
 	{
 		CRS_W(PAL_DRAPEAU) = 0;
@@ -268,20 +385,26 @@ void decor_affiche(void)
 	}
 	/* écrits au retour de trame : écrits pendant l'affichage, ils coupaient l'image en deux à la ligne en cours
 	   (barre horizontale sur console ; MAME ne le montre pas) */
-	if (!planA) VDP_setVerticalScrollVSync(BG_A, (ECRAN(0) + X68_VOFS + (decal >> 4)) & 511);
-	VDP_setVerticalScrollVSync(BG_B, (ECRAN(1) + X68_VOFS) & 511);
+	if (inverse) VDP_setVerticalScrollVSync(BG_B, (ECRAN(0) + X68_VOFS) & 511);
+	else
+	{
+		if (!planA) VDP_setVerticalScrollVSync(BG_A, (ECRAN(0) + X68_VOFS + (decal >> 4)) & 511);
+		VDP_setVerticalScrollVSync(BG_B, (ECRAN(1) + X68_VOFS) & 511);
+	}
 }
 
 void decor_plan_a(bool pris)
 {
 	if (pris == planA) return;
 	planA = pris;
+	sh_maj();
 	if (pris) return;
-	/* plan rendu par le boss : vidé, la couche 0 reste retirée (blocs dessinés vides) jusqu'au stage suivant.
-	   Défilement horizontal remis. */
+	/* plan rendu par le boss : vidé ; la couche avant reste sur le plan B jusqu'au retour du fond (bonus) ou,
+	   au stage 3, retirée (blocs dessinés vides) jusqu'au bonus. Défilement horizontal remis. */
 	VDP_clearTileMapRect(BG_A, 0, 0, 32, 64);
-	memset(cache[0], 0xFF, sizeof(cache[0]));
 	VDP_setHorizontalScrollVSync(BG_A, 0);
+	if (inverse) return;
+	memset(cache[0], 0xFF, sizeof(cache[0]));
 	/* couche remise entre-temps (« the real world » de la fin du jeu, début de partie) : redessinée tout de suite */
 	if (!sortie)
 		for (u16 k = 0; k < 16; k++)

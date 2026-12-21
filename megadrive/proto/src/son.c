@@ -8,8 +8,11 @@
 	    jouée en fin d'image (son_image) ;
 	  - « direct » : jouée tout de suite.
 	Le X68000 n'a qu'une voie ADPCM (un son en coupe un autre de priorité inférieure ou égale) ; XGM2 en
-	mélange 3, avec sa propre priorité (0..15, dérivée de PR) : un nouveau son prend une voie libre, sinon
-	celle du son le moins prioritaire.
+	mélange 3, mais on n'en prend que 2 (VOIES) : avec la troisième, le Z80 n'a plus le temps de tout faire et
+	saute des images de musique (mesuré au stage 4 : musique 7 % plus lente par moments, 1,3 % avec 2 voies,
+	0 % sans bruitage). Un nouveau son prend une voie libre, sinon celle du son le moins prioritaire (priorité
+	0..15, dérivée de PR), s'il l'est au moins autant. Fin d'un son estimée ici (taille / 222 octets par image,
+	13,3 kHz), pour ne pas interroger le Z80.
 */
 #include <genesis.h>
 #include "son.h"
@@ -48,12 +51,27 @@ static u16 prioriteXgm(u16 n)
 	return p > 15 ? 15 : (p ? p : 1);
 }
 
+#define VOIES 2
+static u32 voieFin[VOIES];
+static u8 voiePrio[VOIES];
+
 void son_direct(u16 n)
 {
 	if (n > 0xFF || !se_table[n].ech || crs_options.muet_se) return;   /* MUTE SE (configure) */
 	const Bruitage *b = &se_table[n];
 	son_nb_bruitages++;
-	XGM2_playPCMEx(b->ech, b->taille, SOUND_PCM_CH_AUTO, prioriteXgm(n), FALSE, FALSE);
+	u16 p = prioriteXgm(n), c = 0;
+	u32 t = vtimer;
+	for (u16 i = 0; i < VOIES; i++)
+	{
+		if (t >= voieFin[i]) { c = i; goto libre; }
+		if (voiePrio[i] < voiePrio[c]) c = i;
+	}
+	if (p < voiePrio[c]) return;
+libre:
+	voieFin[c] = t + b->taille / 222 + 1;
+	voiePrio[c] = p;
+	XGM2_playPCMEx(b->ech, b->taille, SOUND_PCM_CH1 + c, p, FALSE, FALSE);
 }
 
 /* F_0034ae : l'original (une seule voie ADPCM) ne garde, pour l'image, que la demande la plus prioritaire : le tir
@@ -86,4 +104,5 @@ void son_raz(void)
 	nDemandes = 0;
 	XGM2_stop();
 	for (u16 c = SOUND_PCM_CH1; c <= SOUND_PCM_CH3; c++) XGM2_stopPCM(c);
+	for (u16 i = 0; i < VOIES; i++) voieFin[i] = 0;
 }

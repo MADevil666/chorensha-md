@@ -828,6 +828,64 @@ crs_spr_liens:
 2:	clr.b	(%a0)
 	rts
 
+/* crs_spr_liens_sh(VDPSprite *t, u16 n) : liens, comme crs_spr_liens, en mode shadow/highlight. Les sprites
+   passent en priorité haute (sinon assombris par le décor) et passeraient donc devant le HUD (plan window,
+   x >= 256, x matériel >= 384 ; la priorité est déjà dans crs_spr_attr, voir crs_spr_mode_sh) : ceux qui débordent sont rognés par colonnes de 8 px (une colonne qui
+   déborde, même d'un pixel, est retirée : le HUD reste net), ceux qui sont entièrement au-delà sont cachés
+   (y = 0). En miroir
+   horizontal, les colonnes gardées sont les dernières du motif : la première tuile avance de (colonnes
+   retirées x hauteur). */
+	.globl	crs_spr_liens_sh
+crs_spr_liens_sh:
+	movea.l	4(%sp), %a0
+	move.w	10(%sp), %d1
+	movem.l	%d2-%d4, -(%sp)
+	moveq	#1, %d0
+	subq.w	#1, %d1
+1:	move.b	%d0, 3(%a0)
+	cmpi.w	#384 - 32, 6(%a0)	/* cas courant : loin du bord, même à 32 px de large */
+	bhi.s	3f
+	addq.l	#8, %a0
+	addq.b	#1, %d0
+	dbra	%d1, 1b
+	bra.s	6f
+3:	move.w	6(%a0), %d2
+	cmpi.w	#384, %d2
+	bhs.s	5f
+	moveq	#0, %d3
+	move.b	2(%a0), %d3		/* taille : largeur - 1 (bits 2-3), hauteur - 1 (bits 0-1) */
+	move.w	%d3, %d4
+	andi.w	#0x0C, %d4
+	add.w	%d4, %d4		/* (largeur - 1) * 8 */
+	add.w	%d2, %d4
+	subi.w	#384 - 8, %d4		/* débordement en pixels */
+	ble.s	4f
+	addq.w	#7, %d4
+	lsr.w	#3, %d4			/* colonnes retirées */
+	beq.s	4f
+	move.w	%d3, %d2
+	lsr.w	#2, %d2			/* largeur - 1 */
+	cmp.w	%d2, %d4
+	bhi.s	5f
+	sub.w	%d4, %d2
+	lsl.w	#2, %d2
+	andi.w	#3, %d3
+	or.w	%d3, %d2
+	move.b	%d2, 2(%a0)
+	btst	#3, 4(%a0)		/* miroir horizontal (bit 11) */
+	beq.s	4f
+	addq.w	#1, %d3
+	mulu.w	%d3, %d4
+	add.w	%d4, 4(%a0)
+	bra.s	4f
+5:	clr.w	(%a0)
+4:	addq.l	#8, %a0
+	addq.b	#1, %d0
+	dbra	%d1, 1b
+6:	clr.b	-5(%a0)
+	movem.l	(%sp)+, %d2-%d4
+	rts
+
 /* une pièce sur N (objets d'effets allégés) : pas (N-1) et compteur */
 	.bss
 	.even
