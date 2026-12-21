@@ -8,6 +8,12 @@
 void texte_init(u16 tuile);
 u16  texte_tuiles(void);
 u16  texte_attr(char c, bool prio);
+/* chaîne décalée d'une demi-case à droite : strlen(s) + 1 tuiles chargées à partir de « tuile » */
+void texte_decale(u16 tuile, const char *s);
+/* deux tuiles « point » (vert, rouge) à partir de « tuile », fond noir opaque : jauges du menu CONFIGURE */
+void texte_points(u16 tuile);
+/* chiffres 0 à 9 en rouge (couleurs des minuscules) : 10 tuiles à partir de « tuile » */
+void texte_chiffres_rouges(u16 tuile);
 /* écrit dans le plan window ; '\n' revient à la colonne x de la ligne suivante */
 void texte_fenetre(u16 x, u16 y, const char *s, bool prio);
 

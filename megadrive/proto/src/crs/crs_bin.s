@@ -44,6 +44,11 @@ crs_xsp_ref:
 crs_xsp_frm:
 	.incbin	"res/crs/xsp_frm_md.bin"	/* pièces regroupées par paires : tools/paires_frm.py */
 	.balign 2
+/* effets pré-composés : tuiles des gros sprites (tools/precompose_md.py, crs_spr.c) */
+	.globl	crs_pre_tuiles
+crs_pre_tuiles:
+	.incbin	"res/crs/pre_tuiles.bin"
+	.balign 2
 
 /* motifs déjà convertis vers les palettes Mega Drive (tools/sprites_md.py) et leur index [palette][motif] */
 	.balign 2

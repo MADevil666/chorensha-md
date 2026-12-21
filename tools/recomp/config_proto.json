@@ -1,5 +1,13 @@
 {
   "racine": "../..",
+  "precompose": {"appels": [],
+    "programme": "original/x68000/extrait/CRS68K/SZ2.X", "chaines_tables": ["03dbbc", "03e3bc"],
+    "chaines_notes": "Tourelles du stage 5 pré-composées (réglage TURRETS du menu, crs_options.tourelles) : -50 % de sprites du jeu coupés, ~5 % plus lent. Talons crs_t_chaine_N dans appels_talons.",
+    "chaines": [
+      {"appel": "0168cc", "base": 98, "palettes": {"6": 7152, "15": 523, "14": 162}, "pieces": [[0, null, 0], [9, 8, 72], [9, 8, -72], [18, 16, 16], [18, 16, -16]]},
+      {"appel": "016cde", "base": 80, "palettes": {"6": 3991, "15": 327, "14": 42, "2": 1}, "pieces": [[18, null, 0], [27, 8, 72], [27, 8, -72], [0, 15, 16], [0, 15, -16], [36, 30, 8], [36, 30, -8]]}
+    ], "allege": 3, "max_tuiles": 16000,
+    "releves": ["extraction/trace_cpu/st*.txt", "extraction/trace_cpu/fin_releve.txt", "extraction/trace_cpu/v2_boss27.txt", "extraction/trace_cpu/appelants_jeu.txt", "extraction/trace_cpu/appelants_demo.txt"]},
   "executable": "original/x68000/extrait/CRS68K/SZ2.X",
   "desassemblage": "extraction/desassemblage",
   "couvertures": ["extraction/trace_cpu/couverture_demo.txt", "extraction/trace_cpu/couverture_partie.txt"],
@@ -46,7 +54,9 @@
     "010bfe": "crs_t_obj_a0_4",
     "0101d2": "crs_t_obj_a0_5",
     "00ffaa": "crs_t_obj_a0_5",
-    "0109f8": "crs_t_spr_a0_6"
+    "0109f8": "crs_t_spr_a0_6",
+    "0168cc": "crs_t_chaine_0",
+    "016cde": "crs_t_chaine_1"
   },
   "exclure": ["0056ae", "005574", "005a3a", "0301f6", "0303a2", "02cbda", "02cf3a", "02cf40", "002336"],
   "code_ram": [["02f3cc", "02f922"]],

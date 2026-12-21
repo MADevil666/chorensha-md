@@ -20,6 +20,9 @@
 
 static s32 ancien[5];
 static bool prioFenetre = TRUE;
+#define TITRE           "CHO REN"       /* 7 caractères : centré à la demi-case près (texte_decale) */
+static u16 tuileTitre;
+static u16 tuilePoints;                 /* point vert, point rouge (texte_points), puis chiffres rouges */
 
 void hud_ecrit(u16 x, u16 y, const char *s) { texte_fenetre(x, y, s, prioFenetre); }
 
@@ -61,8 +64,29 @@ static void icones(u16 ligne, s32 n, char haut, char bas)
 	if (bas) hud_ecrit(COL, ligne + 1, s[1]);
 }
 
-u16 hud_tuiles(void) { return texte_tuiles(); }
-void hud_init(u16 tuile) { texte_init(tuile); }
+u16 hud_tuiles(void) { return texte_tuiles() + sizeof(TITRE) + 2 + 10; }
+void hud_init(u16 tuile)
+{
+	texte_init(tuile);
+	tuileTitre = tuile + texte_tuiles();
+	texte_decale(tuileTitre, TITRE);
+	tuilePoints = tuileTitre + sizeof(TITRE);
+	texte_points(tuilePoints);
+	texte_chiffres_rouges(tuilePoints + 2);
+}
+
+void hud_nombre_rouge(u16 x, u16 y, u16 v)
+{
+	u16 a = texte_attr(' ', prioFenetre) & ~TILE_INDEX_MASK, n = 1;
+	for (u16 w = v; w >= 10; w /= 10) n++;
+	for (u16 i = n; i; i--, v /= 10) VDP_setTileMapXY(WINDOW, a | (tuilePoints + 2 + v % 10), x + i - 1, y);
+}
+
+void hud_points(u16 x, u16 y, u16 verts, u16 n)
+{
+	u16 a = texte_attr(' ', prioFenetre) & ~TILE_INDEX_MASK;
+	for (u16 i = 0; i < n; i++) VDP_setTileMapXY(WINDOW, a | (tuilePoints + (i < verts ? 0 : 1)), x + i, y);
+}
 
 void hud_plein_ecran(void)
 {
@@ -80,7 +104,9 @@ void hud_bande(void)
 	hud_ecrit(COL, 10, "ships");
 	hud_ecrit(COL, 13, "bombs");
 	hud_ecrit(COL, 17, "stage");
-	hud_ecrit(COL, 26, "CHO REN");                 /* titre, en majuscules comme le score de l'original */
+	/* titre, en majuscules comme le score de l'original, centré dans la bande */
+	for (u16 i = 0; i < sizeof(TITRE); i++)
+		VDP_setTileMapXY(WINDOW, (texte_attr(' ', prioFenetre) & ~TILE_INDEX_MASK) | (tuileTitre + i), COL + i, 26);
 	hud_ecrit(COL, 27, " SHA MD");
 	for (u16 i = 0; i < 5; i++) ancien[i] = -1;
 	hud_affiche();

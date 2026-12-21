@@ -41,6 +41,13 @@ u16  crs_nb_objets_e(void);
 #define CRS_SPRT_MAX    64
 extern CrsSprite crs_sprt_tampon[];
 u16  crs_nb_sprites_t(void);
+/* chaînes (tourelles du stage 5, talons crs_t_chaine_N) : indice dans crs_spr_tampon de la première pièce écrite
+   après le talon, type << 8 | angle, centre en pixels XSP ; affichées pré-composées si possible (crs_spr.c,
+   tools/precompose_md.py) */
+typedef struct { u16 idx, ta; s16 x, y; } CrsCh;
+#define CRS_CH_MAX      16
+extern CrsCh crs_ch_tampon[];
+extern CrsCh *crs_ch_ptr;
 
 extern u16 crs_inconnu_nombre;
 extern u32 crs_inconnu_retour;
@@ -66,6 +73,8 @@ typedef struct {
 	u16 boss_seul;          /* BOSS_ONLY (cfg_boss_only) */
 	u16 suite[7];           /* D_04a0dc : score (2 mots), niveau (cfg_stage), tour, BOSS_ONLY, TD_SPEED, JK_SPEED */
 	u16 plan_boss;          /* Mega Drive : boss final sur le plan A (crs_plan.c) */
+	u16 tourelles;          /* Mega Drive : tourelles du stage 5 pré-composées (crs_spr.c) : moins de clignotement,
+	                           ~5 % plus lent. Lu aussi par crs_talons.s (crs_options+36) */
 } CrsOptions;
 void crs_effets(u16 niveau);
 extern CrsOptions crs_options;

@@ -31,6 +31,7 @@ local pad = manager.machine.ioport.ports[":ctrl1:mdpad:PAD"]
 local appuis = {}
 local function appui(i, nom) appuis[i] = appuis[i] or {}; table.insert(appuis[i], nom) end
 local debut_jeu = 0
+local pas0 = nil
 if jeu then
 	-- écran titre (menu.c) : CONFIGURE ; MUTEKI ON, POWER = CRS_RA_POWER, EFFECTS (LIGHT + CRS_RA_EFFETS appuis) ;
 	-- retour au titre (Start), START
@@ -57,6 +58,8 @@ if jeu then
 	seq[#seq + 1] = "P1 Up"
 	if st == 0 then seq[#seq + 1] = "P1 Up" end
 	seq[#seq + 1] = "P1 A"
+	-- CRS_RA_MENU = 1 : seulement CONFIGURE, sans le code (capture du menu par défaut), puis TURRETS changé
+	if env("CRS_RA_MENU", "0") == "1" then seq = { "P1 Down", "P1 Down", "P1 A", "P1 Up", "P1 Up", "P1 Right" } end
 	for k, nom in ipairs(seq) do appui(200 + 10 * k, nom) end
 	debut_jeu = 210 + 10 * #seq
 end
@@ -87,15 +90,22 @@ CRS_RA_SUB = emu.add_machine_frame_notifier(function()
 	local function tiens(n) pad.fields[n]:set_value(1); tenus[#tenus + 1] = n end
 	if appuis[image] then for _, n in ipairs(appuis[image]) do tiens(n) end end
 	if jeu and image > debut_jeu then
-		if image % 4 < 2 then tiens("P1 A") end      -- le jeu tire sur l'appui : on tapote
+		-- CRS_RA_PAS = 1 : entrées réglées sur les étapes de logique (crs_profil_n) et non sur les images vidéo :
+		-- deux ROM de vitesses différentes jouent exactement la même partie (comparaisons A/B)
 		local t = image - debut_jeu
+		if env("CRS_RA_PAS", "0") == "1" then
+			local pn = mem:read_u32(tonumber(env("CRS_RA_PN")))
+			if pas0 == nil then pas0 = pn end
+			t = pn - pas0
+		end
+		if (t + debut_jeu) % 4 < 2 then tiens("P1 A") end      -- le jeu tire sur l'appui : on tapote
 		if t % bombe == bombe // 2 then tiens("P1 B") end
 		if (t // 90) % 2 == 0 then tiens("P1 Left") else tiens("P1 Right") end
 		if (t // 40) % 2 == 0 then tiens("P1 Up") else tiens("P1 Down") end
 	end
 	for _, p in ipairs(pokes) do mem:write_u16(p[1], p[2]) end
 	if ECH_D ~= 0 then
-		if image == 2 then mem:write_u16(ECH_D, 1) end
+		if image == tonumber(env("CRS_RA_ECH_IMG", "2")) then mem:write_u16(ECH_D, 1) end   -- CRS_RA_ECH_IMG : image de départ
 		local i = mem:read_u16(ECH_I)
 		local n = (i - ech_der) & 0xFFFF
 		if n > 256 then ech_perdus = ech_perdus + n - 256; ech_der = (i - 256) & 0xFFFF; n = 256 end

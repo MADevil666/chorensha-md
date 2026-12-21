@@ -319,6 +319,40 @@ crs_t_obj_a0_\cat:
 	FILTRES	6
 	FILTRES	7
 
+/* chaînes (tourelles du stage 5, F_0167a8 et F_016bf0) : talon de la première pièce (F_02c9fe), a1 = angle
+   ($54 de l'objet), d0/d1 = centre. Note l'indice de la prochaine pièce écrite, type << 8 | angle et le centre
+   dans crs_ch_tampon, puis affiche la pièce normalement : crs_spr.c vérifie les pièces écrites avant de les
+   remplacer par l'image pré-composée. */
+.macro CHAINE n
+	.globl	crs_t_chaine_\n
+crs_t_chaine_\n:
+	tst.w	crs_options+36			/* crs_options.tourelles (crs.h) : réglage éteint, rien à noter */
+	beq	crs_t_spr_regs
+	movem.l	%d4/%a0, -(%sp)
+	movea.l	crs_ch_ptr, %a0
+	cmpa.l	#crs_ch_tampon+8*16, %a0
+	bcc.s	1f
+	move.l	crs_spr_ptr, %d4
+	subi.l	#crs_spr_tampon, %d4
+	lsr.w	#3, %d4
+	move.w	%d4, (%a0)+
+	move.w	%a1, %d4
+	andi.w	#0xFF, %d4
+	ori.w	#\n<<8, %d4
+	move.w	%d4, (%a0)+
+	move.w	%d0, %d4			/* centre : x, y en 1/64 de pixel (d0, d1 de F_02c9fe) */
+	asr.w	#6, %d4
+	move.w	%d4, (%a0)+
+	move.w	%d1, %d4
+	asr.w	#6, %d4
+	move.w	%d4, (%a0)+
+	move.l	%a0, crs_ch_ptr
+1:	movem.l	(%sp)+, %d4/%a0
+	bra	crs_t_spr_regs
+.endm
+	CHAINE	0
+	CHAINE	1
+
 /* écartés : mêmes résultats que crs_t_spr_regs / crs_t_spr_a0 quand l'entrée est écrite */
 ecarte_spr_regs:
 	cmpi.w	#0x4400, %d0

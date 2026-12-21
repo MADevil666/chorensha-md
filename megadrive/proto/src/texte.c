@@ -25,14 +25,18 @@ extern const u8 crs_police[];           /* 128 caractères x 32 octets, couleurs
 
 static u16 tuileBasse;
 
-static void convertit(u32 *d, u16 c, u8 fond)
+/* rouge : couleurs des minuscules de la police (le dessin des majuscules et des chiffres avec 4 -> 8, 3 -> 6) */
+static void convertit_r(u32 *d, u16 c, u8 fond, bool rouge)
 {
+	static const u8 rougeDe[16] = { 0, 1, 2, 6, 8, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 	const u8 *s = crs_police + ((c & 127) << 5);
 	const u8 *t = crs_spr_conv[0];
 	u8 *o = (u8 *)d;
 	for (u16 k = 0; k < 32; k++)
 	{
-		u8 v = t[s[k]];
+		u8 p = s[k];
+		if (rouge) p = (rougeDe[p >> 4] << 4) | rougeDe[p & 15];
+		u8 v = t[p];
 		if (fond)
 		{
 			if (!(v & 0xF0)) v |= fond << 4;
@@ -41,6 +45,7 @@ static void convertit(u32 *d, u16 c, u8 fond)
 		o[k] = v;
 	}
 }
+static void convertit(u32 *d, u16 c, u8 fond) { convertit_r(d, c, fond, FALSE); }
 
 void texte_init(u16 tuile)
 {
@@ -59,6 +64,70 @@ void texte_init(u16 tuile)
 }
 
 u16 texte_tuiles(void) { return 32; }
+
+/* chaîne décalée d'une demi-case vers la droite (centrage d'un nombre impair de caractères dans une largeur
+   paire) : strlen(s) + 1 tuiles à partir de « tuile », fond noir opaque. Une ligne de tuile = 4 octets = 8 pixels :
+   la tuile i prend les 4 pixels de droite du caractère i - 1 et les 4 de gauche du caractère i. */
+void texte_decale(u16 tuile, const char *s)
+{
+	const u16 *ligne = crs_spr_ligne_de[0] ? crs_spr_ligne1 : crs_spr_ligne0;
+	u8 noir = 1;
+	for (u16 i = 1; i < 16; i++) if (ligne[i] == 0) { noir = i; break; }
+	u32 g[8], d[8], t[8];
+	convertit(d, ' ', noir);
+	for (u16 i = 0; ; i++)
+	{
+		for (u16 k = 0; k < 8; k++) g[k] = d[k];
+		convertit(d, s[i] ? s[i] : ' ', noir);
+		for (u16 k = 0; k < 8; k++) t[k] = (g[k] << 16) | (d[k] >> 16);
+		VDP_loadTileData(t, tuile + i, 1, CPU);
+		if (!s[i]) break;
+	}
+}
+
+/* couleur de la ligne de palette du texte la plus proche de (r, v, b) (0..7 chacune) */
+static u8 proche(const u16 *ligne, u16 r, u16 v, u16 b)
+{
+	u8 meilleur = 1;
+	u16 dMin = 0xFFFF;
+	for (u16 i = 1; i < 16; i++)
+	{
+		s16 dr = ((ligne[i] >> 1) & 7) - r, dv = ((ligne[i] >> 5) & 7) - v, db = ((ligne[i] >> 9) & 7) - b;
+		u16 d = dr * dr + dv * dv + db * db;
+		if (d < dMin) { dMin = d; meilleur = i; }
+	}
+	return meilleur;
+}
+void texte_chiffres_rouges(u16 tuile)
+{
+	const u16 *ligne = crs_spr_ligne_de[0] ? crs_spr_ligne1 : crs_spr_ligne0;
+	u8 noir = proche(ligne, 0, 0, 0);
+	u32 t[8];
+	for (u16 i = 0; i < 10; i++)
+	{
+		convertit_r(t, '0' + i, noir, TRUE);
+		VDP_loadTileData(t, tuile + i, 1, CPU);
+	}
+}
+
+void texte_points(u16 tuile)
+{
+	const u16 *ligne = crs_spr_ligne_de[0] ? crs_spr_ligne1 : crs_spr_ligne0;
+	static const u8 disque[8] = { 0x00, 0x3C, 0x7E, 0x7E, 0x7E, 0x7E, 0x3C, 0x00 };
+	u8 noir = proche(ligne, 0, 0, 0);
+	u8 c[2] = { proche(ligne, 0, 6, 0), proche(ligne, 7, 0, 0) };
+	for (u16 k = 0; k < 2; k++)
+	{
+		u32 t[8];
+		for (u16 y = 0; y < 8; y++)
+		{
+			u32 l = 0;
+			for (u16 x = 0; x < 8; x++) l = (l << 4) | ((disque[y] >> (7 - x)) & 1 ? c[k] : noir);
+			t[y] = l;
+		}
+		VDP_loadTileData(t, tuile + k, 1, CPU);
+	}
+}
 
 u16 texte_attr(char c, bool prio)
 {

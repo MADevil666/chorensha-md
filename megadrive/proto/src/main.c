@@ -45,6 +45,12 @@ static void lance(u16 mode)
 extern void crs_echant(void);
 u16 crs_echant_demande __attribute__((used));
 u16 crs_mem_libre __attribute__((used));        /* contrôle : tas SGDK libre après l'initialisation */
+/* mesure de la file DMA vidée au retour de trame (lue sous MAME par une sonde, ligne V de releve_appelants) :
+   [0] = numéro d'image, [1] = octets << 16 | transferts, [2] = motifs du cache << 16 | transferts du cache,
+   [3] = chargements refusés << 16 | ligne V lue après le vidage (MAME fait la DMA instantanément : indicatif) */
+extern u16 crs_spr_envois, crs_spr_ndma, crs_spr_refus;
+u32 crs_dma_mesure[4] __attribute__((used));
+static void crs_dma_vbl(void) { crs_dma_mesure[3] = (crs_dma_mesure[3] & 0xFFFF0000) | GET_VCOUNTER; }
 
 int main(bool hardReset)
 {
@@ -73,6 +79,7 @@ int main(bool hardReset)
 
 
 	crs_mem_libre = MEM_getFree();
+	SYS_setVBlankCallback(crs_dma_vbl);
 	bool pause = FALSE;
 	u16 mode = titre();
 	lance(mode);
@@ -124,6 +131,10 @@ int main(bool hardReset)
 		hud_affiche();
 		crs_profil[5] = crs_maintenant();
 		crs_profil_cumul();
+		crs_dma_mesure[0]++;
+		crs_dma_mesure[1] = ((u32)DMA_getQueueTransferSize() << 16) | DMA_getQueueSize();
+		crs_dma_mesure[2] = ((u32)crs_spr_envois << 16) | crs_spr_ndma;
+		crs_dma_mesure[3] = (u32)crs_spr_refus << 16;
 		SYS_doVBlankProcess();
 	}
 	return 0;

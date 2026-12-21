@@ -35,6 +35,9 @@ python -I "%PROJET%\tools\miroir_conv.py" "%ICI%res\crs\spr_conv.bin" "%ICI%res\
 rem images du boss final pour le plan A (crs_plan.c)
 python -I "%PROJET%\tools\plan_boss_md.py" "%ICI%res\crs\xsp_ref.bin" "%ICI%res\crs\xsp_frm.bin" "%ICI%res\crs\xsp_pcg.bin" "%ICI%src\crs\crs_spr_pal.h" "%ICI%src\crs\plan_boss.h" || exit /b 1
 
+rem effets pre-composes (explosions) : gros sprites a la place des pieces (crs_spr.c)
+python -I "%PROJET%\tools\precompose_md.py" "%PROJET%\tools\recomp\config_proto.json" "%ICI%res\crs" "%ICI%src\crs" || exit /b 1
+
 rem logo MD de l'ecran titre (menu.c)
 python -I "%PROJET%\tools\logo_md.py" "%PROJET%\logo-md.webp" "%ICI%src\logo_md.h" || exit /b 1
 python -I "%PROJET%\tools\intro_md.py" "%PROJET%\Astal_[OST]_(SEGA_SATURN)_-_SEGA_Logo_Intro_(Japanese_Ver.).wav" "%ICI%res" "%ICI%src" "%PROJET%\maxresdefault.jpg" || exit /b 1

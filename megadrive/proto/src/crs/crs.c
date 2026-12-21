@@ -28,6 +28,8 @@ CrsSprite *crs_spre_ptr __attribute__((used));
 /* tirs du vaisseau (appel 00674e) : affichés après le jeu et avant les effets ; en cas de saturation (80 sprites),
    ce sont eux qui alternent, pas le boss ni les tirs ennemis */
 CrsSprite crs_sprt_tampon[CRS_SPRT_MAX + 1] __attribute__((used));
+CrsCh crs_ch_tampon[CRS_CH_MAX] __attribute__((used));
+CrsCh *crs_ch_ptr __attribute__((used));
 CrsSprite *crs_sprt_ptr __attribute__((used));
 CrsObjet *crs_obje_ptr __attribute__((used));
 /* relevé de mise au point (adresse de retour de chaque demande) : tableaux réservés dans crs_talons.s, seulement
@@ -132,6 +134,7 @@ void crs_tampons_vides(void)
 	crs_spre_ptr = crs_spre_tampon;
 	crs_obje_ptr = crs_obje_tampon;
 	crs_sprt_ptr = crs_sprt_tampon;
+	crs_ch_ptr = crs_ch_tampon;
 	crs_nb_obj_vaisseau = 0;
 }
 u16 crs_nb_obj_vaisseau;
@@ -143,7 +146,8 @@ u16 crs_nb_objets_e(void) { return crs_obje_ptr - crs_obje_tampon; }
 u16 crs_nb_sprites_t(void) { return crs_sprt_ptr - crs_sprt_tampon; }
 
 /* réglages du menu (menu.c) */
-CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_LEGERS, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1 };
+CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_LEGERS, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0 };
+_Static_assert(__builtin_offsetof(CrsOptions, tourelles) == 36, "crs_talons.s lit crs_options+36");
 
 void crs_partie(u16 mode)
 {
@@ -318,10 +322,27 @@ bool crs_image(void)
    C tenu simule un appui toutes les 8 images de logique (4 appuyé, 4 relâché), sans trou entre les rafales. */
 #define AUTO_PERIODE    8
 static u16 autoCompte;
+/* tests sous MAME (comparaison de deux ROM) : crs_auto = période des bombes (étapes) ; en jeu, la manette est
+   alors simulée d'après le numéro d'étape de logique (tir tapoté, va-et-vient, bombe périodique), comme
+   tools/mame/releve_appelants.lua : deux ROM de vitesses différentes jouent exactement la même partie */
+u16 crs_auto __attribute__((used));
+static u32 auto0;
+static bool autoPret;
+static u16 manette(void)
+{
+	if (!crs_auto || !crs_mode_jeu) return JOY_readJoypad(JOY_1);
+	if (!autoPret) { auto0 = crs_profil_n; autoPret = TRUE; }
+	u32 t = crs_profil_n - auto0;
+	u16 j = (t & 3) < 2 ? BUTTON_A : 0;
+	if (t % crs_auto == crs_auto / 2) j |= BUTTON_B;
+	j |= ((t / 90) & 1) ? BUTTON_RIGHT : BUTTON_LEFT;
+	j |= ((t / 40) & 1) ? BUTTON_DOWN : BUTTON_UP;
+	return j;
+}
 __attribute__((used, noinline)) u32 crs_c_manette_a(u32 n)
 {
 	(void)n;
-	u16 j = JOY_readJoypad(JOY_1);
+	u16 j = manette();
 	u16 a, b;
 	if (crs_mode_jeu && crs_options.boutons) { a = (j & BUTTON_B) ? 1 : 0; b = (j & BUTTON_A) ? 1 : 0; }   /* SHOT=B  BOMB=A */
 	else { a = (j & BUTTON_A) ? 1 : 0; b = (j & BUTTON_B) ? 1 : 0; }
@@ -337,7 +358,7 @@ __attribute__((used, noinline)) u32 crs_c_manette_b(u32 n) { (void)n; return 0; 
 __attribute__((used, noinline)) u32 crs_c_direction(u32 n)
 {
 	(void)n;
-	u16 j = JOY_readJoypad(JOY_1);
+	u16 j = manette();
 	s16 d = 0;
 	if (j & BUTTON_UP) d += 3;
 	if (j & BUTTON_DOWN) d -= 3;

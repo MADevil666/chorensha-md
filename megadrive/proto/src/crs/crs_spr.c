@@ -15,6 +15,7 @@
 */
 #include "crs.h"
 #include "crs_spr_pal.h"
+#include "crs_pre_md.h"
 #include "../texte.h"
 
 extern const u8 crs_xsp_pcg[];
@@ -54,8 +55,47 @@ u32 crs_spr_compte[5] __attribute__((used));
    les objets composés du jeu ne sont pas passés entièrement (le groupe alterne alors d'une image à l'autre :
    clignotement) */
 u32 crs_spr_sature[4] __attribute__((used));
+/* mesure de la file DMA (main.c) : motifs envoyés, transferts, chargements refusés faute de budget (cette image) */
+u16 crs_spr_envois, crs_spr_ndma, crs_spr_refus;
 
 extern u8 crs_spr_quadDe[256], crs_spr_blocDe[256];
+
+/* effets pré-composés (tools/precompose_md.py) : sprite i -> emplacement + 1 de son premier morceau (0 : absent
+   de la VRAM) ; par emplacement, sprite pré-composé + 1 qui l'occupe (0 : autre chose). Un sprite occupe n
+   emplacements consécutifs ; dès que l'un d'eux est repris, le sprite entier est oublié. */
+extern const u8 crs_pre_tuiles[];
+static u8 *preSlot;                     /* CRS_PRE_NSPR octets, dans le tas (RAM très juste : crs_spr_init) */
+static u16 preDe[256];
+static u16 preSlots;                    /* emplacements tenus par les sprites pré-composés */
+static bool preBloque;                  /* un chargement a échoué dans cette image : plus d'essai avant la suivante */
+static u16 preEnvois;                   /* emplacements chargés pour eux dans cette image */
+#define PRE_MAX         64              /* au plus, pour laisser le cache aux motifs du jeu */
+/* derniers sprites pré-composés chargés (id + 1) : une chaîne qui tourne change d'image presque à chaque image ;
+   ses anciennes images, plus affichées, sont réutilisées en premier au lieu de chasser les motifs du jeu */
+#define PRE_RECENTS     8
+static u16 preRecents[PRE_RECENTS];
+static u16 preRi;
+#define PRE_ENVOIS      12              /* par image (48 tuiles, ~7 lignes de DMA) : la DMA arrête le 68000 */
+static void pre_oublie(u16 s)
+{
+	u16 id = preDe[s];
+	if (!id) return;
+	id--;
+	u16 s0 = preSlot[id] - 1, n = crs_pre_spr[id].n;
+	for (u16 j = 0; j < n; j++) preDe[s0 + j] = 0;
+	preSlot[id] = 0;
+	preSlots -= n;
+}
+/* mesure : sprites pré-composés affichés, objets affichés ainsi, chargements, refus */
+u32 crs_pre_compte[4] __attribute__((used));
+/* mesure (sonde MAME) : sprites pris dans la table par groupe à cette image : texte et ajouts, vaisseau, sprites
+   simples du jeu (tirs ennemis...), tirs du vaisseau, objets composés, effets ; puis demandes de la logique :
+   objets, sprites simples, tirs du vaisseau, effets (objets + sprites) */
+u8 crs_spr_parts[12] __attribute__((used));
+/* seconde chance réussie : sprites simples puis tous les tirs du vaisseau ; tirs du vaisseau */
+u32 crs_spr_sature2[2] __attribute__((used));
+u16 crs_sans_seconde __attribute__((used));     /* tests (MAME) : 1 = pas de seconde chance */
+
 void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 {
 	cacheBase = premiereTuile;
@@ -67,6 +107,11 @@ void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 	memset(crs_spr_slotDe, 0, 2 * NB_MOTIFS);
 	memset(crs_spr_quadDe, 0, sizeof(crs_spr_quadDe));
 	memset(crs_spr_blocDe, 0, sizeof(crs_spr_blocDe));
+	if (!preSlot) preSlot = MEM_alloc(CRS_PRE_NSPR);
+	memset(preSlot, 0, CRS_PRE_NSPR);
+	memset(preDe, 0, sizeof(preDe));
+	memset(preRecents, 0, sizeof(preRecents));
+	preSlots = 0;
 	/* clés à $FFFF jusqu'au bout du tableau : la recherche d'une paire (crs_spr_a.s) lit l'emplacement s + 1 */
 	for (u16 i = 0; i < 256; i++) { crs_spr_cleDe[i] = 0xFFFF; crs_spr_vuA[i] = 0x8000; }
 	/* octet haut des attributs X68000 : bit 7 = miroir V, bit 6 = miroir H, bits 3-0 = palette */
@@ -115,7 +160,11 @@ static void charge_dans(u16 s, u16 motif, u16 pal, u16 conv)
 /* victime : on avance à partir de l'aiguille ; on prend un emplacement (n = 1) ou n emplacements
    consécutifs (n = 2) inutilisés depuis 8 images, à défaut les premiers qui n'ont pas servi pendant cette
    image ; 0xFFFF si aucun */
-static u16 victime(u16 n)
+static u16 victime_age(u16 n, bool strict);
+static u16 victime(u16 n) { return victime_age(n, FALSE); }
+/* strict : seulement des emplacements inutilisés depuis plus de 8 images (effets pré-composés : ne chassent
+   jamais un motif affiché récemment) */
+static u16 victime_age(u16 n, bool strict)
 {
 	u16 s = aiguille, secours = 0xFFFF;
 	for (u16 k = cacheN < 24 ? cacheN : 24; k; k--)
@@ -131,12 +180,13 @@ static u16 victime(u16 n)
 			}
 		}
 		if (age > 8) { secours = s; break; }
-		if (age && secours == 0xFFFF) secours = s;
+		if (age && secours == 0xFFFF && !strict) secours = s;
 		if (++s >= cacheN) s = 0;
 	}
 	if (secours == 0xFFFF) { aiguille = s; crs_spr_compte[1]++; return 0xFFFF; }
 	s = secours + n;
 	aiguille = s >= cacheN ? 0 : s;
+	for (u16 j = 0; j < n; j++) pre_oublie(secours + j);
 	return secours;
 }
 
@@ -145,7 +195,7 @@ static u16 victime(u16 n)
 s16 __attribute__((used, noinline)) crs_spr_charge(u16 motif, u16 pal)
 {
 	crs_spr_compte[0]++;
-	if (nEnvois >= MAX_ENVOIS || nDma >= MAX_DMA) return -1;
+	if (nEnvois >= MAX_ENVOIS || nDma >= MAX_DMA) { crs_spr_refus++; return -1; }
 	u16 conv = crs_spr_index[pal][motif];
 	if (conv == 0xFFFF && nConv >= MAX_CONV) return -1;
 	u16 s = victime(1);
@@ -158,7 +208,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge(u16 motif, u16 pal)
 s16 __attribute__((used, noinline)) crs_spr_charge2(u16 m1, u16 m2, u16 pal)
 {
 	crs_spr_compte[0] += 2;
-	if (nEnvois + 2 > MAX_ENVOIS || nDma + 2 > MAX_DMA) return -1;
+	if (nEnvois + 2 > MAX_ENVOIS || nDma + 2 > MAX_DMA) { crs_spr_refus++; return -1; }
 	u16 c1 = crs_spr_index[pal][m1], c2 = crs_spr_index[pal][m2];
 	if (nConv + (c1 == 0xFFFF) + (c2 == 0xFFFF) > MAX_CONV) return -1;
 	u16 s = victime(2);
@@ -184,7 +234,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 	u16 forme = desc >> 4, n = forme == 3 ? 4 : 2, w = forme == 2 ? 1 : 2, h = forme == 1 ? 1 : 2;
 	crs_spr_compte[0] += n;
 	u16 dma = h == 1 ? n : 2 * n;
-	if (nEnvois + n > MAX_ENVOIS || nDma + dma > MAX_DMA) return -1;
+	if (nEnvois + n > MAX_ENVOIS || nDma + dma > MAX_DMA) { crs_spr_refus++; return -1; }
 	u16 c[4], besoin = 0;
 	for (u16 i = 0; i < n; i++) { c[i] = crs_spr_index[(k[i] >> 11) & 15][k[i] & 0x7FF]; besoin += c[i] == 0xFFFF; }
 	if (nConv + besoin > MAX_CONV) return -1;
@@ -277,6 +327,7 @@ u16 crs_spr_emprunte(u16 n)
 	if (cacheN != cacheTotal || n + 64 > cacheN) return 0;
 	for (u16 s = cacheN - n; s < cacheN; s++)
 	{
+		pre_oublie(s);
 		u16 ancien = crs_spr_cleDe[s];
 		if (ancien != 0xFFFF)
 		{
@@ -300,6 +351,176 @@ void crs_spr_rend(void)
 	cacheN = cacheTotal;
 	crs_spr_cacheN = cacheN;
 }
+
+/* ------------------------------------------------------------------ effets pré-composés */
+/* chargement du sprite id (une DMA) dans des emplacements périmés ; FALSE si le budget de l'image, le plafond
+   ou le cache ne le permettent pas */
+static bool __attribute__((noinline)) pre_charge(u16 id)
+{
+	const CrsPreSpr *p = &crs_pre_spr[id];
+	u16 n = p->n;
+	if (preEnvois + n > PRE_ENVOIS || nEnvois + n > MAX_ENVOIS || nDma + 2 > MAX_DMA || preSlots + n > PRE_MAX)
+	{
+		preBloque = TRUE;
+		return FALSE;
+	}
+	u16 s = 0xFFFF, kMeilleur = 0, ageMax = 0;
+	for (u16 k = 0; k < PRE_RECENTS; k++)
+	{
+		u16 r = preRecents[k];
+		if (!r) continue;
+		u16 s2 = preSlot[r - 1];
+		if (!s2) { preRecents[k] = 0; continue; }
+		u16 age = crs_spr_image - crs_spr_vuA[s2 - 1];
+		if (age > ageMax && crs_pre_spr[r - 1].n >= n) { ageMax = age; s = s2 - 1; kMeilleur = k; }
+	}
+	if (s != 0xFFFF) { pre_oublie(s); preRecents[kMeilleur] = 0; }
+	else s = victime_age(n, TRUE);
+	if (s == 0xFFFF) { preBloque = TRUE; return FALSE; }
+	preRecents[preRi] = id + 1;
+	if (++preRi >= PRE_RECENTS) preRi = 0;
+	for (u16 j = 0; j < n; j++)
+	{
+		u16 e = s + j, ancien = crs_spr_cleDe[e];
+		if (ancien != 0xFFFF && !(ancien & 0x8000))
+		{
+			u16 m = ancien & 0x7FF;
+			if (crs_spr_slotDe[m] == e + 1) crs_spr_slotDe[m] = 0;
+			if (crs_spr_slotDe[NB_MOTIFS + m] == e + 1) crs_spr_slotDe[NB_MOTIFS + m] = 0;
+		}
+		crs_spr_cleDe[e] = 0xFFFF;
+		crs_spr_blocDe[e] = 0;
+		crs_spr_vuA[e] = crs_spr_image;
+		preDe[e] = id + 1;
+	}
+	preSlots += n;
+	preSlot[id] = s + 1;
+	DMA_queueDma(DMA_VRAM, (void *)(crs_pre_tuiles + ((u32)p->tuile << 5)), (cacheBase + s * 4) * 32, p->mots, 2);
+	nEnvois += n;
+	preEnvois += n;
+	nDma += 2;                                      /* une de plus si la source franchit une limite de 128 Ko */
+	crs_pre_compte[2]++;
+	return TRUE;
+}
+
+/* un objet pré-composé : TRUE s'il a été affiché (tous ses sprites en VRAM et de la place dans la table).
+   Les sprites manquants sont chargés au passage : l'objet est affiché en pièces tant qu'il en manque. */
+static bool __attribute__((noinline)) pre_objet(const CrsPreVar *v, const CrsObjet *o)
+{
+	u16 ns = v->nspr;
+	VDPSprite *d = crs_spr_out;
+	if (d + ns > crs_spr_out_fin) return FALSE;
+	const u8 *ps = preSlot + v->spr0;
+	/* tout ou rien : une explosion change d'image à chaque image du jeu, un chargement partiel serait perdu */
+	u16 besoin = 0;
+	for (u16 i = 0; i < ns; i++) if (!ps[i]) besoin += crs_pre_spr[v->spr0 + i].n;
+	if (besoin)
+	{
+		if (preBloque || preEnvois + besoin > PRE_ENVOIS || nEnvois + besoin > MAX_ENVOIS || preSlots + besoin > PRE_MAX)
+		{
+			crs_pre_compte[3]++;
+			return FALSE;
+		}
+		for (u16 i = 0; i < ns; i++)
+			if (!ps[i] && !pre_charge(v->spr0 + i)) { crs_pre_compte[3]++; return FALSE; }
+	}
+	u16 fh = (o->attr >> 14) & 1, fv = o->attr >> 15;
+	u16 base = TILE_ATTR_FULL(PAL2 + v->ligne, FALSE, fv, fh, cacheBase - 4);
+	s16 ox = o->x, oy = o->y;
+	u16 img = crs_spr_image;
+	const CrsPreSpr *p = crs_pre_spr + v->spr0;
+	for (u16 i = ns; i; i--, p++, ps++)
+	{
+		u16 s = *ps;
+		u16 *va = crs_spr_vuA + s - 1;
+		for (u16 j = p->n; j; j--) *va++ = img;
+		s16 x = ox + p->dx[fh], y = oy + p->dy[fv];
+		if ((u16)(x + p->w8 - 129) >= (u16)(319 + p->w8) || (u16)(y + p->h8 - 129) >= (u16)(223 + p->h8)) continue;
+		d->y = y;
+		d->size_link = p->taille;
+		d->attribut = base + (s << 2);
+		d->x = x;
+		d++;
+	}
+	crs_pre_compte[0] += d - crs_spr_out;
+	crs_pre_compte[1]++;
+	crs_spr_out = d;
+	return TRUE;
+}
+
+/* chaînes pré-composées : pour chaque chaîne notée par son talon, les pièces écrites (F_02c9fe n'écrit pas une
+   pièce dont x ou y en 1/64 de pixel sort de 0..$43FF : elle est loin hors de l'écran) doivent être exactement
+   celles attendues (motif, attributs, position par rapport au centre). La chaîne est alors affichée en gros
+   sprites et ses pièces sont sorties de la liste (y = 0 : hors écran). Sinon, ou faute de place en VRAM, elle
+   reste en pièces. */
+u32 crs_ch_compte[8] __attribute__((used));     /* mesure : chaînes vues, pré-composées ; refus : rien d'écrit, sans
+                                                   image, pièces différentes, palette, place ; dernier refus */
+static u16 chGain;                              /* sprites gagnés par les chaînes à cette image */
+#define CH_ACTIF        30                      /* images de chaînes pré-composées après une saturation */
+static u16 chActif;
+static void __attribute__((noinline)) ch_affiche(void)
+{
+	const CrsSprite *e = crs_spr_ptr;
+	chGain = 0;
+	for (const CrsCh *c = crs_ch_tampon; c < crs_ch_ptr; c++)
+	{
+		s16 cx = c->x, cy = c->y;
+		/* pièces à 32 pixels au plus du centre : toutes hors de 0..271 (rien d'écrit) */
+		if ((u16)(cx + 48) >= 272 + 96 || (u16)(cy + 48) >= 272 + 96) continue;
+		u16 ta = c->ta;
+		u16 k = crs_pre_ch[ta];
+		if (k == 0xFFFF) continue;
+		CrsSprite *s0 = crs_spr_tampon + c->idx, *s = s0;
+		if (s >= e) continue;
+		crs_ch_compte[0]++;
+		u16 n = crs_pre_ch_n[ta >> 8], at = s->attr, j;
+		const CrsPreChP *p = crs_pre_chp + ta * CRS_PRE_CH_NMAX;
+		for (j = n; j; j--, p++)
+		{
+			u16 x = cx + p->dx, y = cy + p->dy;
+			if (s < e && s->x == x && s->motif == p->motif && ((s->y ^ y) & 0x3FF) == 0 && s->attr == at) s++;
+			else if (x < 272 && y < 272) break;     /* pièce écrite par l'original, mais pas celle-là */
+		}
+		if (j) { crs_ch_compte[4]++; continue; }
+		if (s == s0) { crs_ch_compte[2]++; continue; }
+		u8 pal = (at >> 8) & 15;
+		u16 num = 0x2000 | ta;
+		const CrsPreVar *v = crs_pre_var + k, *fin = crs_pre_var + CRS_PRE_NVAR;
+		while (v < fin && v->num == num && v->pal != pal) v++;
+		if (v >= fin || v->num != num) { crs_ch_compte[5]++; continue; }
+		CrsObjet o = { cx, cy, num, 0 };
+		VDPSprite *d = crs_spr_out;
+		if (!pre_objet(v, &o)) { crs_ch_compte[6]++; continue; }
+		chGain += (s - s0) - (crs_spr_out - d);
+		for (; s0 < s; s0++) s0->y = 0;
+		crs_ch_compte[1]++;
+	}
+}
+
+/* affiche les objets d'effets pré-composés et les retire de la liste ; renvoie le nombre d'objets restants */
+static u16 __attribute__((noinline)) pre_affiche(CrsObjet *o, u16 n)
+{
+	CrsObjet *w = o;
+	for (; n; n--, o++)
+	{
+		u16 num = o->numero & 0x1FFF;
+		if (!(num & 0x1800))
+		{
+			u16 k = crs_pre_de[num];
+			if (k != 0xFFFF)
+			{
+				u8 pal = (o->attr >> 8) & 15;
+				const CrsPreVar *v = crs_pre_var + k, *fin = crs_pre_var + CRS_PRE_NVAR;
+				while (v < fin && v->num == num && v->pal != pal) v++;
+				if (v < fin && v->num == num && pre_objet(v, o)) continue;
+			}
+		}
+		if (w != o) *w = *o;
+		w++;
+	}
+	return w - crs_obje_tampon;
+}
+
 void crs_plan_image(u16 nV);
 
 /* affiche les éléments [a, b) de la liste « objets composés puis sprites simples » ; renvoie l'indice du
@@ -325,6 +546,7 @@ static u16 plage(u16 a, u16 b, u16 nObj, const CrsObjet *obj, const CrsSprite *s
 
 /* un groupe (objets + sprites) avec rotation du point de départ quand tout ne passe pas ; TRUE si tout
    est passé */
+static u16 gDebut, gArret;      /* premier élément et arrêt du dernier groupe() */
 static bool groupe(u16 nObj, u16 nSpr, const CrsObjet *obj, const CrsSprite *spr, u16 *rot)
 {
 	u16 n = nObj + nSpr;
@@ -332,7 +554,20 @@ static bool groupe(u16 nObj, u16 nSpr, const CrsObjet *obj, const CrsSprite *spr
 	u16 arret = plage(r, n, nObj, obj, spr);
 	if (arret == 0xFFFF && r) arret = plage(0, r, nObj, obj, spr);
 	*rot = arret == 0xFFFF ? 0 : arret;
+	gDebut = r;
+	gArret = arret;
 	return arret == 0xFFFF;
+}
+
+/* seconde chance (crs_spr_affiche) : affiche ce que le dernier groupe() coupé n'a pas montré, c'est-à-dire
+   [arret, n) puis [0, debut) si debut <= arret, sinon [arret, debut) ; TRUE si tout est passé */
+static bool reprise(u16 nObj, u16 nSpr, const CrsObjet *obj, const CrsSprite *spr, u16 debut, u16 arret)
+{
+	u16 n = nObj + nSpr;
+	if (crs_spr_out >= crs_spr_out_fin) return FALSE;
+	if (debut > arret) return plage(arret, debut, nObj, obj, spr) == 0xFFFF;
+	if (plage(arret, n, nObj, obj, spr) != 0xFFFF) return FALSE;
+	return !debut || plage(0, debut, nObj, obj, spr) == 0xFFFF;
 }
 
 static u16 rotationE, rotationT, rotationO;
@@ -345,6 +580,9 @@ u16 crs_spr_nsupp;
 void crs_spr_affiche(void)
 {
 	crs_spr_image++;
+	crs_spr_refus = 0;
+	preBloque = FALSE;
+	preEnvois = 0;
 	nEnvois = 0;
 	nDma = 0;
 	nConv = 0;
@@ -386,10 +624,35 @@ void crs_spr_affiche(void)
 	u16 reserve = nObj > nV ? besoinO : 0;
 	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES - reserve;
 	bool ok = TRUE;
-	if (nV && !groupe(nV, 0, crs_obj_tampon, crs_spr_tampon, &rien)) { crs_spr_sature[0]++; ok = FALSE; }
-	else if (nS && !groupe(0, nS, crs_obj_tampon, crs_spr_tampon, &rotation)) crs_spr_sature[0]++;
-	else if (nT && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT)) crs_spr_sature[1]++;
+	VDPSprite *m0 = crs_spr_out, *m1, *m2;
+	crs_spr_parts[0] = m0 - vdpSpriteCache;
+	crs_spr_parts[6] = nObj; crs_spr_parts[7] = nS; crs_spr_parts[8] = nT; crs_spr_parts[9] = nE;
+	m1 = m2 = m0;
+	/* coupures du premier passage (0 : non ; 1 : sprites simples coupés, tirs du vaisseau pas affichés ;
+	   2 : tirs du vaisseau coupés) et où, pour la seconde chance */
+	u16 coupe = 0, cDebut = 0, cArret = 0;
+	if (nV && !groupe(nV, 0, crs_obj_tampon, crs_spr_tampon, &rien)) { crs_spr_sature[0]++; ok = FALSE; m1 = m2 = crs_spr_out; }
+	else
+	{
+		m1 = crs_spr_out;
+		/* chaînes pré-composées : au rang des sprites simples, juste avant eux */
+		chGain = 0;
+		if (CRS_PRE_NCH && chActif && crs_ch_ptr != crs_ch_tampon && crs_options.tourelles) ch_affiche();
+		if (nS && !groupe(0, nS, crs_obj_tampon, crs_spr_tampon, &rotation))
+		{
+			crs_spr_sature[0]++; m2 = crs_spr_out;
+			coupe = 1; cDebut = gDebut; cArret = gArret;
+		}
+		else if ((m2 = crs_spr_out, nT) && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT))
+		{
+			crs_spr_sature[1]++;
+			coupe = 2; cDebut = gDebut; cArret = gArret;
+		}
+	}
+	u16 coupe1 = coupe;                             /* coupure au premier passage (chaînes, plus bas) */
+	crs_spr_parts[1] = m1 - m0; crs_spr_parts[2] = m2 - m1; crs_spr_parts[3] = crs_spr_out - m2;
 	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES;
+	VDPSprite *m3 = crs_spr_out;
 	if (ok && nObj > nV)
 	{
 		VDPSprite *debutO = crs_spr_out;
@@ -399,7 +662,38 @@ void crs_spr_affiche(void)
 		else besoinO = pris < RESERVE_O ? pris : RESERVE_O;
 		ok = tout;
 	}
+	if (CRS_PRE_NOBJ && ok && nObjE)
+	{
+		/* effets pré-composés d'abord : peu de sprites pour beaucoup de pièces */
+		u16 reste = pre_affiche(crs_obje_tampon, nObjE);
+		nE -= nObjE - reste;
+		nObjE = reste;
+	}
+	/* seconde chance : la place que les objets n'ont pas prise revient d'abord aux tirs ennemis coupés, puis aux
+	   tirs du vaisseau, avant les effets (explosions) */
+	if (crs_sans_seconde) coupe = 0;
+	if (ok && coupe == 1)
+	{
+		if (reprise(0, nS, crs_obj_tampon, crs_spr_tampon, cDebut, cArret))
+		{
+			crs_spr_sature2[0]++;
+			coupe = 0;
+			if (nT && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT)) ok = FALSE;
+		}
+		else ok = FALSE;
+	}
+	else if (ok && coupe == 2)
+	{
+		if (reprise(0, nT, crs_obj_tampon, crs_sprt_tampon, cDebut, cArret)) crs_spr_sature2[1]++;
+		else ok = FALSE;
+	}
+	VDPSprite *m4 = crs_spr_out;
 	if (ok && nE && !groupe(nObjE, nE - nObjE, crs_obje_tampon, crs_spre_tampon, &rotationE)) crs_spr_sature[2]++;
+	crs_spr_parts[4] = m4 - m3; crs_spr_parts[5] = crs_spr_out - m4;
+	/* chaînes : seulement quand la table sature (ou saturerait sans elles) ; elles coûtent plus de temps qu'elles
+	   n'en font gagner, leur intérêt est de libérer des sprites */
+	if (coupe1 || crs_spr_out + chGain >= vdpSpriteCache + MAX_SPRITES - 2) chActif = CH_ACTIF;
+	else if (chActif) chActif--;
 	u16 n = nObj + nS + nT + nE;
 	crs_profil[6] = crs_maintenant();
 
@@ -415,6 +709,7 @@ void crs_spr_affiche(void)
 	}
 	else crs_spr_liens(d, nSpr);
 	VDP_updateSprites(nSpr, DMA_QUEUE);
+	crs_spr_envois = nEnvois; crs_spr_ndma = nDma;
 	crs_table_pret = crs_spr_image;                 /* table complète (relevés MAME : -Table) */
 	crs_profil[7] = crs_maintenant();
 }

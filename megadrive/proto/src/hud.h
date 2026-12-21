@@ -18,5 +18,9 @@ void hud_message(const char *s);       /* ligne de message de la bande (NULL : e
 /* texte dans le plan window (colonnes 0..39, lignes 0..27), police d'origine */
 void hud_ecrit(u16 x, u16 y, const char *s);
 void hud_efface(u16 x, u16 y, u16 l, u16 h);
+/* jauge : n points à partir de (x, y), les « verts » premiers en vert, les autres en rouge */
+void hud_points(u16 x, u16 y, u16 verts, u16 n);
+/* nombre en chiffres rouges (couleur des minuscules : valeurs entre crochets des menus) */
+void hud_nombre_rouge(u16 x, u16 y, u16 v);
 
 #endif

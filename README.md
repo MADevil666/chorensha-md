@@ -79,8 +79,12 @@ Optional files, at the root (not in the repository):
 ## Playing
 
 - A: shot, B: bomb, C: auto-fire, Start: pause.
+- CONFIGURE, MEGA DRIVE section: EFFECTS (FULL / LIGHT / MIN explosions), BOSS PLANE (large bosses drawn on a
+  background plane instead of sprites), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
+  5 % slower there). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
+  chosen settings.
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
-  and the Mega Drive-specific settings.
+  (invincibility, starting stage, second loop, bullet and ship speed, boss only).
 - The SEGA intro can be skipped with Start, A, B or C.
 
 ---
@@ -164,6 +168,10 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
 ## Jouer
 
 - A : tir, B : bombe, C : tir automatique, Start : pause.
+- CONFIGURE, partie MEGA DRIVE : EFFECTS (explosions FULL / LIGHT / MIN), BOSS PLANE (gros boss dessinés sur un
+  plan du décor plutôt qu'en sprites), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
+  clignotement, environ 5 % plus lent à cet endroit). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
+  c'est mieux) montrent l'effet des réglages choisis.
 - Sur l'écran titre, haut haut bas bas gauche droite gauche droite donne accès, dans CONFIGURE, au menu caché
-  d'origine et aux réglages propres à la Mega Drive.
+  d'origine (invincibilité, stage de départ, deuxième tour, vitesse des tirs ennemis et du vaisseau, boss seul).
 - L'intro SEGA se passe avec Start, A, B ou C.
