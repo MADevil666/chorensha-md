@@ -63,12 +63,13 @@ void crs_fin_partie(void);      /* fin d'une partie à la manette : point de rep
 void crs_tampons_vides(void);
 /* effets : 0 = d'origine, 1 = allégés, 2 = minimum (crs_filtre, crs_talons.s) ; puissance : niveau de tir de départ */
 /* minimum : aussi un tir ennemi sur trois et une explosion de boss sur trois en moins (crs_moins, crs.c) */
-enum { CRS_EFFETS_ORIGINE, CRS_EFFETS_LEGERS, CRS_EFFETS_MINIMUM, CRS_EFFETS_NB };
+enum { CRS_EFFETS_ORIGINE, CRS_EFFETS_LEGERS, CRS_EFFETS_MINIMUM, CRS_EFFETS_AUTO, CRS_EFFETS_NB };
+extern u16 crs_adapt, crs_adapt_leger;   /* AUTO : effets complets, allégés à leur naissance quand l'écran est chargé */
 typedef struct {
 	u16 muteki;             /* MUTEKI (cfg_muteki) : invincibilité */
 	u16 vitesse;            /* JK_SPEED (cfg_jk_speed) : vitesse du vaisseau */
 	u16 puissance;          /* Mega Drive : niveau de tir au départ (test) */
-	u16 effets;             /* Mega Drive : FULL / LIGHT / MIN */
+	u16 effets;             /* Mega Drive : FULL / LIGHT / MIN / AUTO */
 	u16 niveau_jeu;         /* GAME LEVEL (D_04a0f8) : 0 normal, 1 impossible (deuxième tour) */
 	u16 boutons;            /* D_04a10c : 1 = tir et bombe inversés */
 	u16 muet_se, muet_bgm;  /* MUTE SE (D_04a116), MUTE BGM (D_04a118) */
@@ -94,6 +95,7 @@ void crs_spr_affiche(void);
 u16  crs_spr_reserve(void);     /* emplacement de 4 tuiles du cache pour autre chose (texte.c) ; 0 si aucun */
 void crs_spr_garde(u16 tuile);  /* à chaque image, pour le garder */
 void crs_plan_raz(void);        /* plan A rendu au décor (crs_plan.c) */
+void crs_plan_efface(bool toutDeSuite);
 extern const VDPSprite *crs_spr_supp;  /* sprites Mega Drive ajoutés tels quels en tête de table (logo du titre) */
 extern u16 crs_spr_nsupp;
 u16  crs_spr_emprunte(u16 n);   /* n emplacements de 4 tuiles pris à la fin du cache : première tuile (0 : impossible) */
@@ -102,7 +104,9 @@ void crs_plan_musique(u16 n);   /* musique demandée : celle d'un boss sur le pl
 
 /* mesure du temps en lignes vidéo (relevée sous MAME par tools/mame/profil_md.lua) */
 extern u32 crs_profil[8];
+extern volatile u16 crs_profil_actif;
 u32 crs_maintenant(void);
+void crs_attend_envoi(void);    /* l'image prête a été envoyée au VDP (main.c : avance de la logique) */
 extern bool crs_mode_jeu;
 void crs_profil_cumul(void);
 

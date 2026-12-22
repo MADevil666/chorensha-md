@@ -79,13 +79,14 @@ Optional files, at the root (not in the repository):
 ## Playing
 
 - A: shot, B: bomb, C: auto-fire, Start: pause.
-- CONFIGURE, MEGA DRIVE section: EFFECTS (FULL / LIGHT / MIN explosions, debris and smoke; LIGHT and MIN also
+- CONFIGURE, MEGA DRIVE section: EFFECTS (AUTO / FULL / LIGHT / MIN explosions, debris and smoke; AUTO, the
+  default, draws full effects while there is room and lightens those that start on a busy screen; AUTO, LIGHT and MIN also
   space out the ship's shots at POWER 2 to 4, each shot being stronger so that the total damage is the same; MIN also
   removes one enemy bullet in three and one boss explosion in three, hence its [EASY] tag), BOSS PLANE (large bosses drawn on a
   background plane instead of sprites, with the parts the original draws behind them kept behind; the far
   background fades out while they are on screen and fades back in at the end-of-stage bonus count, except on
   stage 3 where the front layer slides away and the far background stays), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
-  5 % slower there), SHADOW (background drawn with the VDP shadow mode: its dark tones, which normal Mega Drive
+  7 % slower there), SHADOW (background drawn with the VDP shadow mode: its dark tones, which normal Mega Drive
   levels turn to black, come back; about 1 % slower). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
   chosen settings.
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
@@ -173,13 +174,14 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
 ## Jouer
 
 - A : tir, B : bombe, C : tir automatique, Start : pause.
-- CONFIGURE, partie MEGA DRIVE : EFFECTS (explosions, débris et fumées FULL / LIGHT / MIN ; LIGHT et MIN
+- CONFIGURE, partie MEGA DRIVE : EFFECTS (explosions, débris et fumées AUTO / FULL / LIGHT / MIN ; AUTO, le réglage
+  par défaut, affiche les effets complets quand il y a de la place et allège ceux qui naissent sur un écran chargé ; AUTO, LIGHT et MIN
   espacent aussi les tirs du vaisseau aux niveaux POWER 2 à 4, chaque tir étant renforcé pour garder les mêmes dégâts au total ; MIN retire
   aussi un tir ennemi sur trois et une explosion de boss sur trois, d'où la mention [EASY]), BOSS PLANE (gros boss dessinés sur un
   plan du décor plutôt qu'en sprites, les pièces que l'original dessine derrière eux restant derrière ; le fond
   s'efface en fondu pendant qu'ils sont là et revient au décompte des bonus de fin de stage, sauf au stage 3 où
   la couche avant glisse hors de l'écran et le fond reste), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
-  clignotement, environ 5 % plus lent à cet endroit), SHADOW (décor affiché avec le mode shadow du VDP : ses tons
+  clignotement, environ 7 % plus lent à cet endroit), SHADOW (décor affiché avec le mode shadow du VDP : ses tons
   sombres, que les niveaux normaux de la Mega Drive mettent au noir, reviennent ; environ 1 % plus lent). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
   c'est mieux) montrent l'effet des réglages choisis.
 - Sur l'écran titre, haut haut bas bas gauche droite gauche droite donne accès, dans CONFIGURE, au menu caché

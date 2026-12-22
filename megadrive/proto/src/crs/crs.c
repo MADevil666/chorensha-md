@@ -58,19 +58,31 @@ static const u16 filtres[CRS_EFFETS_NB][2][8] = {
 	{ { 0, 0, 0, 0, 0, 0, 0, 0 }, { 0 } },                                                    /* FULL */
 	{ { 1, 3, 1, 0, 1, 1, 1, 0 }, { 0, 0, 0, UNE_SUR(5), UNE_SUR(5), 0, 0, 0 } },         /* LIGHT (un impact sur 2) */
 	{ { 3, 7, 3, 0, 3, 3, 3, 0 }, { 0, 0, 0, UNE_SUR(9), UNE_SUR(9), 0, 0, 0 } },/* MIN (un impact et un gros morceau sur 4) */
+	{ { 1, 3, 1, 0, 1, 1, 1, 0 }, { 0, 0, 0, UNE_SUR(5), UNE_SUR(5), 0, 0, 0 } },         /* AUTO, effets allégés : LIGHT */
 };
+/* EFFECTS AUTO (crs_talons.s « adapte », crs_spr.c) : tous les effets, sauf ceux qui naissent quand la table des sprites
+   est presque pleine, allégés comme en LIGHT. Le choix est fait à la naissance : aucun effet ne change en route. */
+u16 crs_adapt __attribute__((used));             /* mode AUTO */
+u16 crs_adapt_leger __attribute__((used));       /* 0x8000 : les effets qui naissent sont allégés */
+u16 crs_leger __attribute__((used));             /* effet en cours allégé (toujours 1 hors du mode AUTO) */
+u16 crs_naissance[128] __attribute__((used));
 void crs_effets(u16 niveau)
 {
 	if (niveau >= CRS_EFFETS_NB) niveau = 0;
 	memcpy(crs_filtre, filtres[niveau][0], sizeof(crs_filtre));
 	memcpy(crs_pieces, filtres[niveau][1], sizeof(crs_pieces));
+	crs_adapt = niveau == CRS_EFFETS_AUTO;
+	crs_adapt_leger = 0;
+	crs_leger = 1;
+	memset(crs_naissance, 0, sizeof(crs_naissance));
 }
 CrsObjet *crs_obj_ptr __attribute__((used));
 
 /* EFFECTS MIN, en jeu : un tir ennemi sur trois et une explosion de boss sur trois ne sont pas créés (crs_talons.s) */
 u16 crs_moins __attribute__((used));
 u16 crs_tir_rang __attribute__((used));
-/* tirs du vaisseau espacés (crs_t_tir_cadence) : 0 = cadence d'origine (FULL, démonstration), 1 = LIGHT, 2 = MIN */
+/* tirs du vaisseau espacés (crs_t_tir_cadence) : 0 = cadence d'origine (FULL, démonstration), 1 = LIGHT et AUTO
+   (fixe pendant toute la partie), 2 = MIN */
 u16 crs_tir_pas __attribute__((used));
 u16 crs_tir_degats[2] __attribute__((used));        /* salve en cours : tir central, tirs latéraux */
 u8 crs_fumee_rang[128] __attribute__((used));     /* fumée des missiles (crs_talons.s) : rang par objet */
@@ -107,8 +119,12 @@ bool crs_mode_jeu = FALSE;
 u32 crs_profil_somme[9][3] __attribute__((used));
 u32 crs_profil_n __attribute__((used));
 u32 crs_profil_lent[12] __attribute__((used));    /* boucles lentes : étapes, hors boucle, nombre ; nombre total */
+/* mesures faites seulement si crs_profil_actif (écrit par tools/mame/profil_md.lua) : elles coûtent quelques lignes par
+   image. crs_profil_n (étapes de logique) est toujours tenu. */
+volatile u16 crs_profil_actif __attribute__((used));
 void crs_profil_cumul(void)
 {
+	if (!crs_profil_actif) { crs_profil_n++; return; }
 	u32 d[9];
 	d[0] = crs_profil[1] - crs_profil[0];
 	d[1] = crs_profil[2] - crs_profil[1];
@@ -142,11 +158,11 @@ void crs_profil_cumul(void)
 }
 u32 crs_maintenant(void) { u16 v = GET_VCOUNTER; return vtimer * 262 + (v >= 0xE0 ? v - 0xE0 : v + 262 - 0xE0); }
 static inline u32 maintenant(void) { return crs_maintenant(); }
-#define PROFIL(i)       crs_profil[i] = maintenant()
+#define PROFIL(i)       do { if (crs_profil_actif) crs_profil[i] = maintenant(); } while (0)
 /* détail de l'étape vaisseau : cumul des durées entre points (crs_vprof[i] : du point i - 1, ou de PROFIL(0), au point i) */
 u32 crs_vprof[6] __attribute__((used));
 static u32 vprec;
-#define VPROF(i)        do { u32 t = maintenant(); crs_vprof[i] += t - ((i) ? vprec : crs_profil[0]); vprec = t; } while (0)
+#define VPROF(i)        if (crs_profil_actif) do { u32 t = maintenant(); crs_vprof[i] += t - ((i) ? vprec : crs_profil[0]); vprec = t; } while (0)
 
 #define F(n)            ((u32)crs_texte + CRS_F_##n)
 #define APPEL(n)        crs_appel(F(n), 0, 0, 0)
@@ -179,7 +195,7 @@ u16 crs_nb_objets_e(void) { return crs_obje_ptr - crs_obje_tampon; }
 u16 crs_nb_sprites_t(void) { return crs_sprt_ptr - crs_sprt_tampon; }
 
 /* réglages du menu (menu.c) */
-CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_LEGERS, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0, 1 };
+CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_AUTO, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0, 1 };
 _Static_assert(__builtin_offsetof(CrsOptions, tourelles) == 36, "crs_talons.s lit crs_options+36");
 
 void crs_partie(u16 mode)

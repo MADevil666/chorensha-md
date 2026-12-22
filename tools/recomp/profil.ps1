@@ -9,7 +9,7 @@ $env:CRS_PR_ADR = Adresse "crs_profil_somme"
 $env:CRS_PR_ADR_N = Adresse "crs_profil_n"
 $env:CRS_SANS_TITRE = Adresse "crs_sans_titre"
 $env:CRS_PR_ADR_C = Adresse "crs_spr_compte"
-$env:CRS_PR_N = "$N"; $env:CRS_PR_POKE = $Poke
+$env:CRS_PR_ACTIF = Adresse "crs_profil_actif"; $env:CRS_PR_N = "$N"; $env:CRS_PR_POKE = $Poke
 $env:CRS_PR_SORTIE = "$R\extraction\trace_cpu\profil_md.txt"
 $a = @("genesis", "-cart", "`"$R\megadrive\proto\out\rom.bin`"", "-video", "none", "-sound", "none", "-skip_gameinfo",
 	"-nothrottle", "-seconds_to_run", "300", "-autoboot_script", "`"$R\tools\mame\profil_md.lua`"")

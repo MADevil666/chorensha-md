@@ -13,6 +13,7 @@ local pokes = {}
 for a, v in string.gmatch(env("CRS_PR_POKE", ""), "(%w+)=(%w+)") do pokes[#pokes + 1] = { tonumber(a), tonumber(v) } end
 CRS_PR_SUB = emu.add_machine_frame_notifier(function()
 	image = image + 1
+	mem:write_u16(tonumber(env("CRS_PR_ACTIF")), 1)     -- mesures de temps faites seulement à la demande (crs.c)
 	for _, p in ipairs(pokes) do mem:write_u16(p[1], p[2]) end
 	if image >= n_max then
 		local n = mem:read_u32(AN)

@@ -33,7 +33,7 @@ local function appui(i, nom) appuis[i] = appuis[i] or {}; table.insert(appuis[i]
 local debut_jeu = 0
 local pas0 = nil
 if jeu then
-	-- écran titre (menu.c) : CONFIGURE ; MUTEKI ON, POWER = CRS_RA_POWER, EFFECTS (LIGHT + CRS_RA_EFFETS appuis) ;
+	-- écran titre (menu.c) : CONFIGURE ; MUTEKI ON, POWER = CRS_RA_POWER, EFFECTS = CRS_RA_EFFETS ;
 	-- retour au titre (Start), START
 	-- code de l'écran titre (menu.c) : réglages cachés visibles ; le curseur revient sur START
 	local seq = { "P1 Up", "P1 Up", "P1 Down", "P1 Down", "P1 Left", "P1 Right", "P1 Left", "P1 Right",
@@ -53,7 +53,8 @@ if jeu then
 	seq[#seq + 1] = "P1 Down"
 	for _ = 1, tonumber(env("CRS_RA_POWER", "4")) do seq[#seq + 1] = "P1 Right" end
 	seq[#seq + 1] = "P1 Down"
-	for _ = 1, tonumber(env("CRS_RA_EFFETS", "2")) do seq[#seq + 1] = "P1 A" end
+	for _ = 1, ({ 2, 3, 1, 0 })[tonumber(env("CRS_RA_EFFETS", "2")) + 1] do      -- 0 LIGHT, 1 MIN, 2 FULL, 3 AUTO
+	 seq[#seq + 1] = "P1 A" end
 	seq[#seq + 1] = "P1 Start"
 	seq[#seq + 1] = "P1 Up"
 	if st == 0 then seq[#seq + 1] = "P1 Up" end

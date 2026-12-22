@@ -174,7 +174,7 @@ static u16 ligne(u16 i) { return menu_code_ok || i < C_PUISSANCE ? lignes[i] : l
 
 static void valeur(u16 i)
 {
-	static const char * const effets[CRS_EFFETS_NB] = { "FULL  ", "LIGHT ", "MIN   " };
+	static const char * const effets[CRS_EFFETS_NB] = { "FULL  ", "LIGHT ", "MIN   ", "AUTO  " };
 	CrsOptions *o = &crs_options;
 	char v[16];
 	const char *t = v;
@@ -212,23 +212,26 @@ static void valeur(u16 i)
 }
 
 /* jauges des réglages MEGA DRIVE (à droite, colonnes 29 à 38) : NO FLICKER (peu de sprites qui clignotent), SPEED
-   (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. Points retirés d'après les mesures
-   sous MAME (2026-12-21, partie identique au pilote automatique) :
-   - EFFECTS (remesuré le 2026-12-22, stages 1, 4 et 5 et boss 2 cumulés, 4000 étapes chacun) : FULL / LIGHT / MIN =
-     24715 / 22205 / 20069 images vidéo (-10,2 %, -18,8 %), table pleine 6218 / 1219 / 459 (tirs du vaisseau espacés à
-     dégâts égaux : 18 / 12 / 9 à l'écran en moyenne) ; qualité : tout / 1 boule
-     d'explosion sur 5, 1 impact et 1 gros débris sur 2, 1 débris fin sur 4 / 1 boule sur 9, 1 impact et 1 gros débris
-     sur 4, 1 débris fin sur 8, un tiers de tirs ennemis et d'explosions de boss en moins ;
-   - BOSS PLANE, boss final : OFF 7883 images contre 7327 (+7,6 %), objets coupés 1458 contre 229, sprites du jeu
-     615 contre 287 ; ON : pas d'éclair quand le boss est touché, couche avant du décor retirée pendant le boss ;
-   - TURRETS, stage 5 : MERGED 7930 images contre 7515 (+5,5 %), sprites du jeu coupés 281 contre 579 ;
-   - SHADOW, stage 5 : ON 7609 images contre 7530 (+1 %, pas de point retiré), lignes saturées 644 contre 703 ;
-     OFF : tons sombres du décor perdus (fond du stage 1 presque noir). */
+   (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. SPEED : environ un point pour 3,5 %
+   d'images vidéo en plus. Mesures sous MAME (2026-12-22, avec l'avance de la logique de main.c ; tools/recomp/cadence.py,
+   même partie au pilote automatique ; « coupés » = images où des tirs ou des ennemis alternent) :
+   - EFFECTS, stages 1 à 7, 4000 étapes chacun : FULL / LIGHT / MIN = 31652 / 30481 / 29516 images vidéo (+7,2 %,
+     +3,3 %, 0) ; effets qui alternent 9650 / 1137 / 223 images ; tirs ou ennemis coupés 2325 / 716 / 447 (surtout
+     stages 5 et 6) ; qualité : tout / 1 boule d'explosion sur 5, 1 impact et 1 gros débris sur 2, 1 débris fin sur 4 /
+     1 boule sur 9, 1 impact et 1 gros débris sur 4, 1 débris fin sur 8, un tiers de tirs ennemis et d'explosions de
+     boss en moins ;
+   - EFFECTS AUTO, mêmes parties : 31034 images (+5,1 %) ; effets qui alternent 1732 images ; tirs ou ennemis coupés
+     710 ; 21 % des effets naissent complets, les autres comme en LIGHT ; tirs du vaisseau à la cadence de LIGHT ;
+   - BOSS PLANE, boss 2, 3, 5, 6 et 7 : OFF 27243 images contre 24726 (+10,2 %), coupés 4679 contre 1356 ; ON : pas
+     d'éclair quand le boss est touché, un des deux plans du décor retiré pendant le boss ;
+   - TURRETS, stage 5 : MERGED 5238 images contre 4903 (+6,8 % ; +11,9 % en FULL), coupés 174 contre 447 ;
+   - SHADOW, stage 5 : ON 4903 images contre 4830 (+1,5 %, pas de point retiré) ; OFF : tons sombres du décor perdus
+     (fond du stage 1 presque noir). */
 #define JAUGE           5
 static void jauges(void)
 {
-	static const u8 effetsF[CRS_EFFETS_NB] = { 3, 1, 0 }, effetsS[CRS_EFFETS_NB] = { 3, 1, 0 },
-	                effetsQ[CRS_EFFETS_NB] = { 0, 1, 2 };
+	static const u8 effetsF[CRS_EFFETS_NB] = { 3, 1, 0, 1 }, effetsS[CRS_EFFETS_NB] = { 2, 1, 0, 1 },
+	                effetsQ[CRS_EFFETS_NB] = { 0, 2, 3, 1 };
 	const CrsOptions *o = &crs_options;
 	s16 f = JAUGE - effetsF[o->effets] - (o->plan_boss ? 0 : 2) - (o->tourelles ? 0 : 1);
 	s16 s = JAUGE - effetsS[o->effets] - (o->plan_boss ? 0 : 3) - (o->tourelles ? 2 : 0);

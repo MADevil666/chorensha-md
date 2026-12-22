@@ -705,14 +705,14 @@ plein:
 /* ------------------------------------------------------------------ sprites simples (F_02c9fe, F_02ca2c)
    u16 crs_spr_emet_spr(const CrsSprite *s, u16 n) : x, y, motif, attributs X68000 bruts */
 	.globl	crs_spr_emet_spr
-/* Raccourci : d4 = motif et attributs bruts (mot long) du dernier sprite émis ; un sprite identique (les tirs se
-   suivent) reprend taille, attributs de la table et décalages (c_sa, c_dx, c_dy) sans rien recalculer. L'emplacement
-   du cache vu à cette image ne peut pas être repris pendant l'image. */
+/* Tout en registres : a2 = crs_spr_reduit, d4 = fin de la table, d7 = éléments restants - 1 ; élément en cours =
+   n - 1 - d7. */
 crs_spr_emet_spr:
 	ENTREE
 	movea.l	52(%sp), %a0
+	move.l	%a2, %d4
+	lea	crs_spr_reduit, %a2
 	move.w	58(%sp), %d7
-	moveq	#-1, %d4
 	bra	8f
 0:	move.w	(%a0)+, %d2
 	andi.w	#0x3FF, %d2
@@ -721,16 +721,7 @@ crs_spr_emet_spr:
 	andi.w	#0x3FF, %d3
 	addi.w	#96, %d3
 	move.l	(%a0)+, %d0		/* motif << 16 | attributs */
-	BORNES	6f
-	cmp.l	%d4, %d0
-	bne.s	1f
-	add.w	c_dy, %d3
-	move.w	%d3, (%a1)+
-	move.l	c_sa, (%a1)+
-	add.w	c_dx, %d2
-	move.w	%d2, (%a1)+
-	bra	5f
-1:	move.l	%d0, c_k
+	BORNES	8f
 	move.w	%d0, %d1		/* d1 = attributs X68000 */
 	swap	%d0
 	andi.w	#0x7FF, %d0
@@ -740,38 +731,38 @@ crs_spr_emet_spr:
 	rol.w	#2, %d6			/* miroirs (bits 14-15) -> bits 0-1 */
 	andi.w	#3, %d6
 	move.w	%d0, %d5
-	lsl.w	#2, %d5
+	add.w	%d5, %d5
+	add.w	%d5, %d5
 	or.w	%d6, %d5
-	lsl.w	#2, %d5
-	move.l	%a0, %d4
-	lea	crs_spr_reduit, %a0
-	move.l	0(%a0,%d5.w), %d6
-	movea.l	%d4, %a0
+	add.w	%d5, %d5
+	add.w	%d5, %d5
+	move.l	(%a2,%d5.w), %d6
 	swap	%d6
 	tst.w	%d6
 	bne.s	2f
-	move.w	#0x0500, c_sa
-	clr.l	c_dx			/* c_dx, c_dy */
+	swap	%d1
+	move.w	#0x0500, %d1		/* taille en mot haut de d1 */
+	swap	%d1
 	bra.s	3f
 2:	move.w	%d6, %d0
 	swap	%d6
+	moveq	#15, %d5
+	and.w	%d6, %d5
+	add.w	%d5, %d2
 	move.w	%d6, %d5
-	andi.w	#0x0F00, %d5
-	move.w	%d5, c_sa
-	move.w	%d6, %d5
+	lsr.w	#4, %d5
 	andi.w	#15, %d5
-	move.w	%d5, c_dx
-	lsr.w	#4, %d6
-	andi.w	#15, %d6
-	move.w	%d6, c_dy
+	add.w	%d5, %d3
+	andi.w	#0x0F00, %d6
+	swap	%d1
+	move.w	%d6, %d1
+	swap	%d1
 3:	move.w	%d1, %d5		/* clé = motif | palette << 11 */
 	andi.w	#0x0F00, %d5
 	lsl.w	#3, %d5
-	or.w	%d5, %d0
+	or.w	%d0, %d5
 	lsr.w	#7, %d1			/* index d'attributs */
 	andi.w	#0x1FE, %d1
-	move.w	%d0, %d5		/* clé */
-	andi.w	#0x7FF, %d0		/* motif */
 	moveq	#0, %d6
 	move.b	(%a3,%d0.w), %d6
 	beq.s	11f
@@ -784,14 +775,19 @@ crs_spr_emet_spr:
 	move.w	(%a6,%d1.w), %d5	/* priorité, ligne de palette, miroirs, première tuile du cache */
 	add.w	%d6, %d5
 	add.w	%d6, %d5
-	move.w	%d5, c_sa+2
-	add.w	c_dy, %d3
 	move.w	%d3, (%a1)+
-	move.l	c_sa, (%a1)+
-	add.w	c_dx, %d2
+	swap	%d1
+	move.w	%d1, (%a1)+
+	move.w	%d5, (%a1)+
 	move.w	%d2, (%a1)+
-	move.l	c_k, %d4
-	bra.s	5f
+	cmpa.l	%d4, %a1
+	bcc.s	9f
+8:	dbra	%d7, 0b
+9:	move.w	58(%sp), %d0
+	subq.w	#1, %d0
+	sub.w	%d7, %d0
+	move.w	%d0, (%sp)
+	bra	sortie
 14:	move.w	%d0, %d6		/* second emplacement du motif (autre palette) */
 	addi.w	#2048, %d6
 	move.b	(%a3,%d6.w), %d6
@@ -805,13 +801,7 @@ crs_spr_emet_spr:
 	bra.s	12b
 11:	bsr	manque
 	bpl.s	12b
-	moveq	#-1, %d4
-	bra.s	6f
-5:	cmpa.l	%a2, %a1
-	bcc	sortie
-6:	addq.w	#1, (%sp)
-8:	dbra	%d7, 0b
-	bra	sortie
+	bra.s	8b
 /* ------------------------------------------------------------------ liens de la table
    void crs_spr_liens(VDPSprite *t, u16 n) : entrée i -> i + 1, la dernière -> 0 (n >= 1) */
 	.globl	crs_spr_liens
@@ -894,10 +884,6 @@ pieces_n:	.space	2
 pieces_c:	.space	2
 q_x:	.space	2
 	.even
-c_k:	.space	4
-c_sa:	.space	4			/* taille, attributs de la table */
-c_dx:	.space	2
-c_dy:	.space	2
 .ifdef VERIF_BLOC
 v_d0:	.space	2
 v_d2:	.space	2

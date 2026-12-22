@@ -93,7 +93,9 @@ static void dessine_bloc(u16 i, u16 col, u16 tranche, s16 rang)
 		const u16 *src = tm + (ty + r) * 32 + tx;
 		for (u16 k = 0; k < 4; k++) *p++ = (i == 0 && vide) ? 0 : src[k] + base + PAL_DECOR;
 	}
+	SYS_disableInts();                           /* l'interruption du retour de trame écrit dans le VDP (main.c) */
 	VDP_setTileMapDataRect(plans[i], bloc, col << 2, tranche << 2, 4, 4, 4, CPU);
+	SYS_enableInts();
 }
 
 /* couche 0 sur le plan B (inv) ou à sa place ; écran noir (lum = 0) */
@@ -126,6 +128,7 @@ static void pas_retrait(void)
 	if (planA) return;
 	if (rappel || (u16)CRS_W(CRS_OFF_niveau) != stageVu)
 	{
+		crs_attend_envoi();
 		sortie = glisse = vide = fini = rappel = FALSE;
 		decal = 0;                               /* écran vide : saut invisible */
 		memset(cache[0], 0xFF, sizeof(cache[0]));
@@ -143,6 +146,7 @@ static void pas_fondu(void)
 {
 	if (glisse) { pas_retrait(); return; }
 	if (sortie && phase != F_RSORT && (u16)CRS_W(CRS_OFF_niveau) != stageVu) phase = F_RSORT;
+	if (phase != F_RIEN) crs_attend_envoi();     /* palette, plans réécrits */
 	u16 avant = lum;
 	switch (phase)
 	{
@@ -214,6 +218,7 @@ void decor_init(u16 tileBase)
 static void charge_jeu(u16 b)
 {
 	if (b == jeu) return;
+	crs_attend_envoi();
 	jeu = b;
 	VDP_setEnable(FALSE);                        /* transfert à pleine vitesse (une image noire au pire) */
 	VDP_loadTileSet(images[b]->tileset, base, DMA);
@@ -401,7 +406,7 @@ void decor_plan_a(bool pris)
 	if (pris) return;
 	/* plan rendu par le boss : vidé ; la couche avant reste sur le plan B jusqu'au retour du fond (bonus) ou,
 	   au stage 3, retirée (blocs dessinés vides) jusqu'au bonus. Défilement horizontal remis. */
-	VDP_clearTileMapRect(BG_A, 0, 0, 32, 64);
+	crs_plan_efface(!sortie);                    /* avec l'image suivante, sauf si la couche est redessinée ici */
 	VDP_setHorizontalScrollVSync(BG_A, 0);
 	if (inverse) return;
 	memset(cache[0], 0xFF, sizeof(cache[0]));

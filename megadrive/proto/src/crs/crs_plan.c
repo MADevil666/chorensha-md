@@ -44,12 +44,54 @@ void crs_spr_rend(void);
 enum { LIBRE, CHARGEMENT, FONDU, ACTIF };    /* FONDU : couche avant du décor qui se retire (decor.c), boss en sprites */
 static u16 etat, absent, tuile0, envoyees, jeu;
 static const PlanImage *img;            /* image écrite dans le plan (NULL : aucune) */
-static const PlanImage *prevu;          /* nouvelle image : plan déjà caché et placé pour elle */
 static bool montree;
 static bool annonce;                    /* jeu chargé à l'avance (musique du boss), boss pas encore repéré */
 static s16 montre[32];                  /* colonne d'image montrée par chaque colonne du plan */
 static s16 ligneDe[RANGEES];            /* rangée d'image montrée par chaque rangée du plan */
-static u16 colonne[RANGEES], rangee[32];
+
+/* Copie du plan A en RAM. Les tuiles changées y sont écrites, puis envoyées par la file DMA au retour de trame, avec
+   le défilement et la table des sprites de la même image (envoi_plan). Écrites directement dans le plan pendant
+   l'affichage, elles étaient montrées avant le reste : boss décalé ou coupé pendant une image. */
+#define COLS_DMA        4               /* colonnes envoyées une par une ; au-delà, toutes les rangées */
+static u16 *miroir;                     /* RANGEES x 32, dans le tas */
+static u16 colDma[COLS_DMA][RANGEES], colDe[COLS_DMA], nCols, hCols;
+static u16 sale0 = RANGEES, sale1;      /* rangées à envoyer [sale0, sale1[ */
+static u16 hPlan;                       /* rangées du plan qui peuvent ne pas être vides */
+static bool differe;                    /* dans crs_plan_image : le plan est envoyé avec l'image */
+u16 crs_plan_octets;                    /* envoyés pour le plan à cette image (budget DMA, crs_spr.c) */
+
+static void salit(u16 r0, u16 r1)
+{
+	if (r0 < sale0) sale0 = r0;
+	if (r1 > sale1) sale1 = r1;
+}
+/* plan A vidé, à la prochaine image (ou tout de suite hors de crs_plan_image) */
+void crs_plan_efface(bool toutDeSuite)
+{
+	memset(miroir, 0, RANGEES * 32 * 2);
+	hPlan = 0;
+	nCols = 0;
+	if (differe && !toutDeSuite) { salit(0, RANGEES); return; }
+	sale0 = RANGEES; sale1 = 0;
+	VDP_clearTileMapRect(BG_A, 0, 0, 32, RANGEES);
+}
+static void envoi_plan(void)
+{
+	crs_plan_octets = 0;
+	if (sale0 < sale1)
+	{
+		DMA_queueDma(DMA_VRAM, miroir + (sale0 << 5), VDP_BG_A + (sale0 << 6), (sale1 - sale0) << 5, 2);
+		crs_plan_octets = (sale1 - sale0) << 6;
+	}
+	else
+		for (u16 k = 0; k < nCols; k++)
+		{
+			DMA_queueDma(DMA_VRAM, colDma[k], VDP_BG_A + (colDe[k] << 1), hCols, 64);
+			crs_plan_octets += hCols << 1;
+		}
+	nCols = 0;
+	sale0 = RANGEES; sale1 = 0;
+}
 
 static void libere(void)
 {
@@ -58,13 +100,18 @@ static void libere(void)
 	etat = LIBRE;
 }
 
-void crs_plan_raz(void) { libere(); annonce = FALSE; }
+void crs_plan_raz(void)
+{
+	if (!miroir) miroir = MEM_alloc(RANGEES * 32 * 2);
+	libere();
+	annonce = FALSE;
+}
 
 /* emprunte la place des tuiles du jeu j et commence son chargement ; FALSE si le cache ne peut pas la prêter */
 static bool charge(u16 j)
 {
-	/* seulement ce que le jeu demande (le plus gros : 473 tuiles, 119 emplacements) : le cache garde au moins 64
-	   emplacements et n'en a que 183 depuis les tuiles du HUD ajoutées (chiffres rouges du menu) ; 120 fixes ne
+	/* seulement ce que le jeu demande (le plus gros : 473 tuiles, 119 emplacements) : le cache garde au moins
+	   CACHE_MIN emplacements (crs_spr.c) et n'en a que 182 depuis les tuiles du HUD ajoutées ; 120 fixes ne
 	   passaient plus, aucun boss n'allait sur le plan */
 	u16 n = (plan_jeux[j].nTuiles + 3) / 4;
 	tuile0 = n <= EMPLACEMENTS ? crs_spr_emprunte(n) : 0;
@@ -97,6 +144,7 @@ static const u16 musiques_boss[][2] = { { 0x20, 2952 }, { 0x22, 2865 }, { 0x23, 
 void crs_plan_musique(u16 n)
 {
 	if (!crs_options.plan_boss || etat != LIBRE) return;
+	crs_attend_envoi();                             /* cache des motifs et plan A modifiés pendant la logique */
 	for (u16 m = 0; m < sizeof(musiques_boss) / sizeof(musiques_boss[0]); m++)
 	{
 		if (musiques_boss[m][0] != n) continue;
@@ -113,8 +161,38 @@ void crs_plan_musique(u16 n)
 static inline u16 valeur(s16 ir, s16 ic)
 {
 	if (ir < 0 || ir >= (s16)img->rows || ic < 0 || ic >= (s16)img->cols) return 0;
-	u16 c = img->carte[ir * img->cols + ic];
-	return c ? (c + tuile0 - 1) | 0x8000 : 0;     /* priorité haute : devant les objets que le boss couvre */
+	return img->carte[ir * img->cols + ic] + tuile0 - 1 + 0x8000;    /* priorité haute : devant les objets que le boss couvre */
+}
+
+/* n cases de carte copiées, décalées de « plus » (deux par deux : pas de retenue entre les deux moitiés du mot long,
+   carte < $8000 et plus = $8000 + première tuile - 1) */
+typedef u32 __attribute__((may_alias, aligned(2))) u32a;
+static inline void copie(u16 *d, const u16 *s, u16 n, u16 plus)
+{
+	u32 p2 = ((u32)plus << 16) | plus;
+	for (u16 k = n >> 1; k; k--) { *(u32a *)d = *(const u32a *)s + p2; d += 2; s += 2; }
+	if (n & 1) *d = *s + plus;
+}
+/* toutes les cases montrées, rangée par rangée (nouvelle image : souvent, quand le boss est animé) */
+static void remplit(s16 debut, u16 h)
+{
+	s16 a = debut < 0 ? 0 : debut, b = debut + 32 < (s16)img->cols ? debut + 32 : (s16)img->cols;
+	u16 plus = tuile0 - 1 + 0x8000;
+	memset(miroir, 0, h << 6);
+	for (s16 k = 0; k < 32; k++) montre[(debut + k) & 31] = debut + k;
+	if (a >= b) return;
+	/* anneau de 32 colonnes : [a, c[ puis [c, b[ */
+	s16 c = (a & ~31) + 32;
+	if (c > b) c = b;
+	u16 *d = miroir;
+	for (u16 q = 0; q < h; q++, d += 32)
+	{
+		s16 ir = ligneDe[q];
+		if (ir < 0 || ir >= (s16)img->rows) continue;
+		const u16 *s = img->carte + ir * img->cols;
+		copie(d + (a & 31), s + a, c - a, plus);
+		if (c < b) copie(d, s + c, b - c, plus);
+	}
 }
 
 /* tuiles du plan : celles de l'image visibles quand son coin est en (x0, y0) à l'écran ; neuf : tout réécrire */
@@ -132,27 +210,45 @@ static void anneau(s16 x0, s16 y0, bool neuf)
 			s16 ir = w + ((q - w) & (RANGEES - 1));
 			if (ligneDe[q] == ir) continue;
 			ligneDe[q] = ir;
-			if (!neuf) change[q >> 5] |= 1UL << (q & 31);
+			change[q >> 5] |= 1UL << (q & 31);
 		}
 	}
 	else if (neuf)
 		for (u16 q = 0; q < RANGEES; q++) ligneDe[q] = q;
+	if (neuf)
+	{
+		/* rangées de l'image précédente au-delà de celle-ci : vidées */
+		if (hPlan > h) memset(miroir + (h << 5), 0, (hPlan - h) << 6);
+		salit(0, hPlan > h ? hPlan : h);
+		hPlan = h;
+	}
+	hCols = h;
 	s16 debut = (s16)(-x0) >> 3;
+	if (neuf) { remplit(debut, h); return; }
 	for (s16 k = 0; k < 32; k++)
 	{
 		s16 ic = debut + k;
 		u16 p = ic & 31;
-		if (!neuf && montre[p] == ic) continue;
+		if (montre[p] == ic) continue;
 		montre[p] = ic;
-		for (u16 q = 0; q < h; q++) colonne[q] = valeur(ligneDe[q], ic);
-		VDP_setTileMapDataColumn(BG_A, colonne, p, 0, h, 1, CPU);
+		u16 *m = miroir + p, *c = nCols < COLS_DMA ? colDma[nCols] : NULL;
+		for (u16 q = 0; q < h; q++, m += 32)
+		{
+			*m = valeur(ligneDe[q], ic);
+			if (c) *c++ = *m;
+		}
+		if (nCols < COLS_DMA) colDe[nCols++] = p;
+		else salit(0, h);
 	}
 	for (u16 q = 0; q < RANGEES; q++)
 	{
 		if (!(change[q >> 5] & (1UL << (q & 31)))) continue;
-		for (u16 p = 0; p < 32; p++) rangee[p] = valeur(ligneDe[q], montre[p]);
-		VDP_setTileMapDataRow(BG_A, rangee, q, 0, 32, CPU);
+		u16 *m = miroir + (q << 5);
+		for (u16 p = 0; p < 32; p++) *m++ = valeur(ligneDe[q], montre[p]);
+		salit(q, q + 1);
 	}
+	/* rangées et colonnes changées ensemble : un seul envoi */
+	if (sale0 < sale1 && nCols) salit(0, h);
 }
 
 /* plan caché : défilé sur ses rangées vides, ou effacé (l'image sera réécrite) */
@@ -163,7 +259,7 @@ static void cache(void)
 	if (img->rows <= LIGNES_DEFILE) VDP_setVerticalScrollVSync(BG_A, (img->rows << 3) & 511);
 	else
 	{
-		VDP_clearTileMapRect(BG_A, 0, 0, 32, RANGEES);
+		crs_plan_efface(FALSE);
 		img = NULL;
 	}
 }
@@ -202,7 +298,10 @@ static void plan_image(u16 nV);
 void crs_plan_image(u16 nV)
 {
 	crs_plan_prio = 0;
+	differe = TRUE;
 	plan_image(nV);
+	differe = FALSE;
+	envoi_plan();
 	crs_plan_sonde[0] = (etat << 12) | (montree << 8) | (img ? (u16)(img - plan_images) : 0xFF);
 	crs_plan_sonde[1]++;
 }
@@ -250,40 +349,16 @@ static void plan_image(u16 nV)
 	{
 		if (!decor_fondu_fini()) return;
 		decor_plan_a(TRUE);
-		VDP_clearTileMapRect(BG_A, 0, 0, 32, RANGEES);
-		img = prevu = NULL;
+		crs_plan_efface(FALSE);
+		img = NULL;
 		etat = ACTIF;
 	}
 	/* écran Mega Drive : x XSP - 16, y XSP - 32 (crs_spr_a.s) */
 	const CrsObjet *o = &crs_obj_tampon[idx[0]];
 	s16 x0 = o->x - 16 + im->minx8, y0 = o->y - 32 + im->miny8;
-	/* Les tuiles du plan sont écrites aussitôt, ses registres de défilement au retour de trame : une nouvelle
-	   image (prise du plan, autre forme, retour après absence) écrite tout de suite serait montrée une image au
-	   mauvais endroit. Donc : image 1, plan caché (petite image : défilé sur les rangées 36 à 63, toujours vides ;
-	   grande : effacé, défilement de la nouvelle) ; image 2, tuiles écrites (petite image : encore cachée) ;
-	   l'objet reste en sprites jusque-là. */
+	/* tuiles, défilement et table des sprites changent au même retour de trame (envoi_plan) : une nouvelle image est
+	   montrée tout de suite */
 	bool neuf = im != img;
-	/* autre image de même origine (animation : même défilement) : réécrite aussitôt, sans étape */
-	bool direct = neuf && img && montree && img->minx8 == im->minx8 && img->miny8 == im->miny8
-		&& (img->rows > LIGNES_DEFILE) == (im->rows > LIGNES_DEFILE);
-	if (neuf && !direct && prevu != im)
-	{
-		prevu = im;
-		if (im->rows > LIGNES_DEFILE || (img && img->rows > LIGNES_DEFILE))
-		{
-			VDP_clearTileMapRect(BG_A, 0, 0, 32, RANGEES);
-			img = NULL;
-			VDP_setHorizontalScrollVSync(BG_A, x0);
-			VDP_setVerticalScrollVSync(BG_A, -y0);
-		}
-		else VDP_setVerticalScrollVSync(BG_A, LIGNES_DEFILE << 3);
-		montree = FALSE;
-		return;
-	}
-	/* (défilement et table des sprites changent au même retour de trame : un plan caché dont les tuiles n'ont
-	   pas changé, ou dont les tuiles ont été écrites pendant qu'il était caché, est montré tout de suite) */
-	if (neuf && img && img->rows > im->rows) VDP_clearTileMapRect(BG_A, 0, im->rows, 32, img->rows - im->rows);
-	prevu = NULL;
 	img = im;
 	montree = TRUE;
 	anneau(x0, y0, neuf);

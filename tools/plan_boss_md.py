@@ -131,11 +131,12 @@ def main():
     ref, frm, pcg = (open(f, "rb").read() for f in sys.argv[1:4])
     ligne_de, conv = lit_pal(sys.argv[4])
     h = ["/* Généré par tools/plan_boss_md.py : ne pas modifier. Images de boss pour le plan A (crs_plan.c). */",
-         "/* carte : palette (bits 13-14) | miroirs (bits 11-12) | numéro de tuile du jeu à partir de 1 (0 = vide) ;",
+         "/* carte : palette (bits 13-14) | miroirs (bits 11-12) | numéro de tuile du jeu à partir de 1 (vide : la dernière) ;",
          "   composants : numéro, miroir (attributs & $C000), dx, dy par rapport au premier */"]
     jeux, images = [], []
     for j, imgs in enumerate(JEUX):
         tuiles, index = [], {}
+        cartes = []                              # lignes de h qui portent les cartes de ce jeu
         cadre = None
         if imgs[0] == COMMUN:
             imgs = imgs[1:]
@@ -146,12 +147,16 @@ def main():
             minx8, miny8, cols, rows, carte = image(pieces_de(comps, ref, frm, pal), pcg, ligne_de, conv, tuiles, index, cadre)
             h.append(f"static const u16 plan_c{nom}[{len(carte)}] = {{")
             for i in range(0, len(carte), cols):
+                cartes.append(len(h))
                 h.append("\t" + ", ".join(f"0x{v:04X}" for v in carte[i:i + cols]) + ",")
             h.append("};")
             h.append(f"static const PlanComp plan_k{nom}[{len(comps)}] = {{ " +
                      ", ".join(f"{{ {c[0]}, 0x{c[1]:04X}, {c[2]}, {c[3]} }}" for c in comps) + " };")
             images.append(f"\t{{ {j}, {minx8}, {miny8}, {cols}, {rows}, plan_c{nom}, {len(comps)}, plan_k{nom} }},")
             print(f"plan_boss_md : image {[c[0] for c in comps]} : {cols} x {rows} tuiles")
+        tuiles.append((0,) * 8)                  # tuile vide (cases vides des cartes, ci-dessous)
+        for k in cartes:
+            h[k] = h[k].replace("0x0000", f"0x{len(tuiles):04X}")
         h.append(f"static const u32 plan_t{j}[{len(tuiles) * 8}] __attribute__((aligned(2))) = {{")
         for t in tuiles:
             h.append("\t" + ", ".join(f"0x{v:08X}" for v in t) + ",")

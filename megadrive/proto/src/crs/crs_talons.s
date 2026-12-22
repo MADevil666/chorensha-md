@@ -283,13 +283,61 @@ crs_objets_execute:
    $FFFF = aucun. Le choix ne dépend que de l'objet : pas de clignotement. Un objet écarté se comporte
    pour le code d'origine exactement comme un objet affiché (mêmes valeurs rendues) : la logique du jeu
    ne change pas. */
+/* EFFECTS AUTO (crs_adapt) : chaque effet est complet ou allégé (réglages de LIGHT) selon l'état de l'affichage
+   (crs_adapt_leger, crs_spr.c) quand il est montré pour la première fois, et le reste jusqu'à sa fin. crs_naissance :
+   un mot par objet de la réserve, numéro de création ($2a, bits 0-14) de l'objet jugé et choix (bit 15 : allégé) ; un
+   autre numéro = nouvel objet. a0 = objet ; rend crs_leger (0 : complet). Aucun registre modifié. */
+adapte:
+	movem.l	%d0-%d2/%a1, -(%sp)
+	move.l	%a0, %d0
+	lea	crs_ram+0x2F86, %a1		/* D_04d39e : réserve de 128 objets de 128 octets */
+	sub.w	%a1, %d0
+	cmpi.w	#0x4000, %d0
+	bcc.s	3f
+	lsr.w	#6, %d0
+	lea	crs_naissance, %a1
+	adda.w	%d0, %a1
+	move.w	0x2a(%a0), %d1
+	move.w	(%a1), %d2
+	eor.w	%d1, %d2
+	add.w	%d2, %d2			/* bit 15 ignoré */
+	beq.s	1f
+	andi.w	#0x7FFF, %d1
+	or.w	crs_adapt_leger, %d1
+	move.w	%d1, (%a1)
+	tst.w	%d1
+	bmi.s	4f
+	addq.w	#1, crs_adapt_ne
+	bra.s	1f
+4:	addq.w	#1, crs_adapt_ne+2
+1:	move.w	(%a1), %d0
+	andi.w	#0x8000, %d0
+2:	move.w	%d0, crs_leger
+	movem.l	(%sp)+, %d0-%d2/%a1
+	rts
+3:	move.w	crs_adapt_leger, %d0		/* hors de la réserve : état du moment */
+	bra.s	2b
+
+/* crs_leger : toujours 1 hors du mode AUTO (crs_effets) */
 .macro GARDE cat, saut
 	movem.l	%d0/%a0, -(%sp)
 	movea.l	crs_obj_courant, %a0
+	tst.w	crs_adapt
+	beq.s	88\@f
+	bsr	adapte
+88\@:	move.w	crs_leger, %d0
+	beq.s	89\@f
 	move.w	0x2a(%a0), %d0
 	and.w	crs_filtre+2*\cat, %d0
-	movem.l	(%sp)+, %d0/%a0		/* ne change pas les indicateurs */
+89\@:	movem.l	(%sp)+, %d0/%a0		/* ne change pas les indicateurs */
 	bne	\saut
+.endm
+.macro PIECES cat
+	clr.w	crs_pieces_courant
+	tst.w	crs_leger
+	beq.s	88\@f
+	move.w	crs_pieces+2*\cat, crs_pieces_courant
+88\@:
 .endm
 
 .macro FILTRES cat
@@ -302,11 +350,11 @@ crs_t_spr_a0_\cat:
 	bra	crs_t_spr_a0_e
 crs_t_obj_regs_\cat:
 	GARDE	\cat, ecarte_obj
-	move.w	crs_pieces+2*\cat, crs_pieces_courant
+	PIECES	\cat
 	bra	crs_t_obj_regs_e
 crs_t_obj_a0_\cat:
 	GARDE	\cat, ecarte_obj
-	move.w	crs_pieces+2*\cat, crs_pieces_courant
+	PIECES	\cat
 	bra	crs_t_obj_a0_e
 .endm
 
@@ -348,7 +396,12 @@ crs_t_fumee_alloue:
 crs_t_fumee:
 	tst.w	crs_filtre+2*6
 	beq	crs_t_spr_a0_e
-	cmpi.w	#0x40, 0x4E(%a0)
+	tst.w	crs_adapt
+	beq.s	1f
+	bsr	adapte
+	tst.w	crs_leger
+	beq	crs_t_spr_a0_e
+1:	cmpi.w	#0x40, 0x4E(%a0)
 	bge	ecarte_spr_a0
 	move.l	%a0, %d0
 	lea	crs_ram+0x2F86, %a1

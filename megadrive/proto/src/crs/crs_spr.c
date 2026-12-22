@@ -32,6 +32,7 @@ bool crs_spr_sh;                                /* shadow/highlight actif (decor
 #define MAX_ENVOIS      32              /* motifs envoyés en VRAM par image (DMA) */
 #define MAX_CONV        4               /* dont convertis à la volée */
 #define NB_MOTIFS       2048
+#define CACHE_MIN       56              /* emplacements laissés aux sprites pendant un emprunt (crs_spr_emprunte) */
 
 /* état partagé avec crs_spr_a.s */
 /* emplacement + 1 du dernier chargement du motif, puis [NB_MOTIFS + motif] : celui du chargement précédent avec
@@ -335,7 +336,9 @@ void crs_spr_garde(u16 tuile) { crs_spr_vuA[(tuile - cacheBase) >> 2] = crs_spr_
    Les clés restent à $FFFF au-delà de cacheN (recherche des paires de crs_spr_a.s). */
 u16 crs_spr_emprunte(u16 n)
 {
-	if (cacheN != cacheTotal || n + 64 > cacheN) return 0;
+	/* CACHE_MIN emplacements au moins restent aux sprites. Le plus gros boss (stage 6) en emprunte 119 sur 182 : à
+	   revoir si des tuiles sont ajoutées au HUD ou au décor (v1.3 : forme 2 du boss 6 refusée, restée en sprites) */
+	if (cacheN != cacheTotal || n + CACHE_MIN > cacheN) return 0;
 	for (u16 s = cacheN - n; s < cacheN; s++)
 	{
 		pre_oublie(s);
@@ -538,6 +541,7 @@ static u16 __attribute__((noinline)) pre_affiche(CrsObjet *o, u16 n)
 }
 
 void crs_plan_image(u16 nV);
+extern u16 crs_plan_octets;
 
 /* affiche les éléments [a, b) de la liste « objets composés puis sprites simples » ; renvoie l'indice du
    premier élément qui n'a pas pu être affiché entièrement, ou 0xFFFF si tout est passé */
@@ -592,6 +596,11 @@ extern u16 crs_plan_prio;
 static u16 besoinO;     /* sprites réservés aux objets composés du jeu (crs_spr_affiche) */
 
 u16 crs_table_pret __attribute__((used));
+/* EFFECTS AUTO : sprites pris dans la table au-delà desquels les effets naissent allégés, en deçà desquels le calme est
+   compté, et sa durée en images (variables : réglées sous MAME par --poke) */
+volatile u16 crs_adapt_haut __attribute__((used)) = 52, crs_adapt_bas __attribute__((used)) = 48, crs_adapt_calme __attribute__((used)) = 8;
+static u16 adaptCalme;
+u16 crs_adapt_ne[2] __attribute__((used));      /* mesure (crs_talons.s) : effets nés complets, allégés */
 const VDPSprite *crs_spr_supp;
 u16 crs_spr_nsupp;
 void crs_spr_affiche(void)
@@ -637,6 +646,9 @@ void crs_spr_affiche(void)
 		crs_obj_tampon[j + 1] = o;
 	}
 	crs_plan_image(nV);                             /* boss final sur le plan A (crs_plan.c) */
+	/* tuiles du plan envoyées à cette image : autant de motifs en moins, pour tenir dans le retour de trame */
+	nEnvois = crs_plan_octets >> 7;
+	if (nEnvois > MAX_ENVOIS / 2) nEnvois = MAX_ENVOIS / 2;
 	nObj = crs_nb_objets();
 	/* boss sur le plan (priorité haute) : les objets que l'original dessine derrière lui (priorité XSP inférieure)
 	   sont mis en fin de liste, dans le même ordre, et affichés en priorité basse, derrière le plan */
@@ -731,8 +743,18 @@ void crs_spr_affiche(void)
 	   n'en font gagner, leur intérêt est de libérer des sprites */
 	if (coupe1 || crs_spr_out + chGain >= vdpSpriteCache + MAX_SPRITES - 2) chActif = CH_ACTIF;
 	else if (chActif) chActif--;
+	if (crs_adapt)
+	{
+		/* EFFECTS AUTO : les prochains effets naissent allégés dès que la table approche de sa limite, et de nouveau
+		   complets après ADAPT_CALME images tranquilles */
+		u16 pris = crs_spr_out - vdpSpriteCache;
+		if (pris >= crs_adapt_haut) { crs_adapt_leger = 0x8000; adaptCalme = crs_adapt_calme; }
+		else if (pris >= crs_adapt_bas) adaptCalme = crs_adapt_calme;
+		else if (adaptCalme) adaptCalme--;
+		else crs_adapt_leger = 0;
+	}
 	u16 n = nObj + nS + nT + nE;
-	crs_profil[6] = crs_maintenant();
+	if (crs_profil_actif) crs_profil[6] = crs_maintenant();
 
 	/* liens de la table des sprites */
 	u16 nSpr = crs_spr_out - vdpSpriteCache;
@@ -749,5 +771,5 @@ void crs_spr_affiche(void)
 	VDP_updateSprites(nSpr, DMA_QUEUE);
 	crs_spr_envois = nEnvois; crs_spr_ndma = nDma;
 	crs_table_pret = crs_spr_image;                 /* table complète (relevés MAME : -Table) */
-	crs_profil[7] = crs_maintenant();
+	if (crs_profil_actif) crs_profil[7] = crs_maintenant();
 }

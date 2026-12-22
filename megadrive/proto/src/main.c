@@ -52,6 +52,42 @@ extern u16 crs_spr_envois, crs_spr_ndma, crs_spr_refus;
 u32 crs_dma_mesure[4] __attribute__((used));
 static void crs_dma_vbl(void) { decor_vbl(); crs_dma_mesure[3] = (crs_dma_mesure[3] & 0xFFFF0000) | GET_VCOUNTER; }
 
+/* Avance de la logique. Une image prête (table des sprites, tuiles et palette dans la file DMA, défilements) est
+   envoyée au VDP par l'interruption du retour de trame, sans que la boucle l'attende : la logique de l'image suivante
+   commence tout de suite. Seul l'affichage suivant (crs_spr_affiche, qui réécrit la table et la file) attend que
+   l'envoi soit fait (crs_attend_envoi). Avant, une boucle de 300 lignes attendait la fin de la 2e trame (524 lignes,
+   soit 30 images/s) ; elle n'en coûte plus que 300 environ, et un pic isolé est absorbé par l'avance prise.
+   Pendant la logique, une image peut donc être en attente : tout code de la logique qui remplit la file DMA ou change
+   ce que cette image montre doit appeler crs_attend_envoi d'abord (decor.c, crs_plan.c), et les écritures directes
+   dans le VDP se font interruptions coupées (dessine_bloc). */
+static volatile u8 envoi;               /* image prête, pas encore envoyée */
+extern vu16 VBlankProcess;              /* SGDK : tâches du retour de trame (sys.c) */
+extern bool VDP_doVBlankScrollProcess(void);
+extern bool XGM2_doVBlankFadeProcess(void);
+static void envoi_vint(void)
+{
+	if (!envoi) return;
+	Z80_enableBusProtection();
+	DMA_flushQueue();
+	Z80_disableBusProtection();
+	if ((VBlankProcess & PROCESS_VDP_SCROLL_TASK) && !VDP_doVBlankScrollProcess()) VBlankProcess &= ~PROCESS_VDP_SCROLL_TASK;
+	crs_dma_vbl();
+	envoi = FALSE;
+}
+void crs_attend_envoi(void) { while (envoi); }
+/* image prête : reste de SYS_doVBlankProcess (fondu de la musique, manette), hors interruption */
+static void envoie(void)
+{
+	envoi = TRUE;
+	if ((VBlankProcess & PROCESS_XGM2_FADE_TASK) && !XGM2_doVBlankFadeProcess())
+	{
+		SYS_disableInts();
+		VBlankProcess &= ~PROCESS_XGM2_FADE_TASK;
+		SYS_enableInts();
+	}
+	JOY_update();
+}
+
 int main(bool hardReset)
 {
 	/* tampon de copie de la file DMA (mode DMA_QUEUE_COPY, jamais utilisé ici) : 8 Ko par défaut, 2 Ko suffisent ;
@@ -80,6 +116,7 @@ int main(bool hardReset)
 
 	crs_mem_libre = MEM_getFree();
 	SYS_setVBlankCallback(crs_dma_vbl);
+	SYS_setVIntCallback(envoi_vint);
 	bool pause = FALSE;
 	u16 mode = titre();
 	lance(mode);
@@ -100,6 +137,7 @@ int main(bool hardReset)
 		bool fin = FALSE;
 		if (appui & BUTTON_START)
 		{
+			crs_attend_envoi();
 			if (mode != CRS_DEMO)
 			{
 				/* pause de boucle_jeu (lecture_manette_b dans l'original), message « PAUSE » */
@@ -111,6 +149,7 @@ int main(bool hardReset)
 		}
 		if (!fin && !pause && !crs_image())
 		{
+			crs_attend_envoi();
 			/* fin de partie : point de reprise, puis titre ; fin de la démonstration : titre */
 			if (mode != CRS_DEMO)
 			{
@@ -129,17 +168,18 @@ int main(bool hardReset)
 			ancien = JOY_readJoypad(JOY_1);
 			continue;
 		}
-		crs_profil[4] = crs_maintenant();
+		crs_attend_envoi();                              /* attente non comptée */
+		if (crs_profil_actif) crs_profil[4] = crs_maintenant();
 		crs_spr_affiche();
 		decor_affiche();
 		hud_affiche();
-		crs_profil[5] = crs_maintenant();
+		if (crs_profil_actif) crs_profil[5] = crs_maintenant();
 		crs_profil_cumul();
 		crs_dma_mesure[0]++;
 		crs_dma_mesure[1] = ((u32)DMA_getQueueTransferSize() << 16) | DMA_getQueueSize();
 		crs_dma_mesure[2] = ((u32)crs_spr_envois << 16) | crs_spr_ndma;
 		crs_dma_mesure[3] = (u32)crs_spr_refus << 16;
-		SYS_doVBlankProcess();
+		envoie();
 	}
 	return 0;
 }
