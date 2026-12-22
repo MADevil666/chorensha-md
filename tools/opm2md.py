@@ -680,6 +680,12 @@ def wait(buf, n):
 
 
 def write_vgm(path, out, total, loop_t, gd3):
+    # une image de plus au début, avec le mode spécial de la voie FM 3 allumé, puis éteint par init() : le pilote XGM2
+    # garde ce mode d'un morceau à l'autre (musique d'un boss coupée pendant un « duo » : la suivante jouait faux), et
+    # xgm2tool, qui le suppose éteint au départ, supprimerait une simple extinction
+    out = [(0, "fm", 0, 0x27, 0x40)] + [(ev[0] + TRAME, *ev[1:]) for ev in out]
+    total += TRAME
+    loop_t = None if loop_t is None else loop_t + TRAME
     data = bytearray()
     t = 0
     loop_ofs = None
