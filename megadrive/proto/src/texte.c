@@ -27,10 +27,9 @@ extern const u8 crs_police[];           /* 128 caractères x 32 octets, couleurs
 static u16 tuileBasse;
 
 /* rouge : couleurs des minuscules de la police (le dessin des majuscules et des chiffres avec 4 -> 8, 3 -> 6) */
-static void convertit_r(u32 *d, u16 c, u8 fond, bool rouge)
+static void convertit_s(u32 *d, const u8 *s, u8 fond, bool rouge)
 {
 	static const u8 rougeDe[16] = { 0, 1, 2, 6, 8, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-	const u8 *s = crs_police + ((c & 127) << 5);
 	const u8 *t = crs_spr_conv[0];
 	u8 *o = (u8 *)d;
 	for (u16 k = 0; k < 32; k++)
@@ -46,6 +45,7 @@ static void convertit_r(u32 *d, u16 c, u8 fond, bool rouge)
 		o[k] = v;
 	}
 }
+static void convertit_r(u32 *d, u16 c, u8 fond, bool rouge) { convertit_s(d, crs_police + ((c & 127) << 5), fond, rouge); }
 static void convertit(u32 *d, u16 c, u8 fond) { convertit_r(d, c, fond, FALSE); }
 
 void texte_init(u16 tuile)
@@ -107,6 +107,25 @@ void texte_chiffres_rouges(u16 tuile)
 	for (u16 i = 0; i < 10; i++)
 	{
 		convertit_r(t, '0' + i, noir, TRUE);
+		VDP_loadTileData(t, tuile + i, 1, CPU);
+	}
+}
+
+/* « [EASY] » en lettres étroites (6 pixels au lieu de 8) : 4 tuiles, pour tenir au milieu de la marge du menu */
+void texte_easy(u16 tuile)
+{
+	static const u32 dessin[4][8] = {
+		{ 0x22242222, 0x22442288, 0x22402280, 0x22402222, 0x22402288, 0x22402280, 0x22242222, 0x44448888 },
+		{ 0x28022280, 0x88228228, 0x00228228, 0x80222228, 0x80228228, 0x00228228, 0x28228228, 0x88888888 },
+		{ 0x02222822, 0x22888822, 0x22800022, 0x82228082, 0x08822808, 0x00022800, 0x22228800, 0x88888000 },
+		{ 0x82282224, 0x82284224, 0x82280224, 0x22880224, 0x28800224, 0x28000224, 0x28002224, 0x88004444 }
+	};
+	const u16 *ligne = crs_spr_ligne_de[0] ? crs_spr_ligne1 : crs_spr_ligne0;
+	u8 noir = proche(ligne, 0, 0, 0);
+	u32 t[8];
+	for (u16 i = 0; i < 4; i++)
+	{
+		convertit_s(t, (const u8 *)dessin[i], noir, FALSE);
 		VDP_loadTileData(t, tuile + i, 1, CPU);
 	}
 }

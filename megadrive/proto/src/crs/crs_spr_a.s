@@ -640,7 +640,7 @@ crs_spr_emet_obj:
 	addi.w	#112, %d2
 	addi.w	#96, %d3
 	lea	crs_xsp_ref, %a0
-	move.w	%d4, %d6		/* bit 15 du numéro : effet allégé, une pièce sur N, N-2 en bits 13-14 (crs_talons.s) */
+	move.w	%d4, %d6		/* bit 15 du numéro : effet allégé, une pièce sur N, (N-3)/2 en bits 13-14 (crs_talons.s) */
 	andi.w	#0x1FFF, %d4
 	lsl.w	#3, %d4
 	move.w	0(%a0,%d4.w), %d1	/* nombre de pièces */
@@ -677,7 +677,8 @@ crs_spr_emet_obj:
 	BOUCLE	sub.w, sub.w, 0, 1, 1
 9:	rol.w	#3, %d6		/* bits 13-14 -> 0-1 */
 	andi.w	#3, %d6
-	addq.w	#1, %d6
+	add.w	%d6, %d6
+	addq.w	#2, %d6			/* N - 1 = 2, 4, 6 ou 8 */
 	move.w	%d6, pieces_n		/* N-1 pièces sautées après chaque pièce affichée */
 	clr.w	pieces_c
 	btst	#14, %d5

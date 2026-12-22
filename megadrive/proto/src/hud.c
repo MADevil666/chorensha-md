@@ -64,7 +64,7 @@ static void icones(u16 ligne, s32 n, char haut, char bas)
 	if (bas) hud_ecrit(COL, ligne + 1, s[1]);
 }
 
-u16 hud_tuiles(void) { return texte_tuiles() + sizeof(TITRE) + 2 + 10; }
+u16 hud_tuiles(void) { return texte_tuiles() + sizeof(TITRE) + 2 + 10 + 4; }
 void hud_init(u16 tuile)
 {
 	texte_init(tuile);
@@ -73,6 +73,7 @@ void hud_init(u16 tuile)
 	tuilePoints = tuileTitre + sizeof(TITRE);
 	texte_points(tuilePoints);
 	texte_chiffres_rouges(tuilePoints + 2);
+	texte_easy(tuilePoints + 12);
 }
 
 void hud_nombre_rouge(u16 x, u16 y, u16 v)
@@ -86,6 +87,12 @@ void hud_points(u16 x, u16 y, u16 verts, u16 n)
 {
 	u16 a = texte_attr(' ', prioFenetre) & ~TILE_INDEX_MASK;
 	for (u16 i = 0; i < n; i++) VDP_setTileMapXY(WINDOW, a | (tuilePoints + (i < verts ? 0 : 1)), x + i, y);
+}
+
+void hud_easy(u16 x, u16 y)
+{
+	u16 a = texte_attr(' ', prioFenetre) & ~TILE_INDEX_MASK;
+	for (u16 i = 0; i < 4; i++) VDP_setTileMapXY(WINDOW, a | (tuilePoints + 12 + i), x + i, y);
 }
 
 void hud_plein_ecran(void)

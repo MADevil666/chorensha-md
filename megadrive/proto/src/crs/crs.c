@@ -42,21 +42,22 @@ u8 crs_obj_neutre[128] __attribute__((aligned(2), used));
 void *crs_obj_courant __attribute__((used)) = crs_obj_neutre;
 u16 crs_filtre[8] __attribute__((used));
 /* par catégorie : n'afficher qu'une pièce sur N des objets composés gardés (explosions faites de nombreuses
-   petites boules de feu, nuages d'étincelles) : bit 15, et N-2 en bits 13-14 (crs_spr_a.s) ;
+   petites boules de feu, nuages d'étincelles) : bit 15, et (N-3)/2 en bits 13-14 : N = 3, 5, 7 ou 9 (crs_spr_a.s) ;
    crs_pieces_courant : celle de l'appel en cours */
 u16 crs_pieces[8] __attribute__((used));
 u16 crs_pieces_courant __attribute__((used));
 extern void crs_objets_execute(void *tete);
 
 /* par niveau d'effets et par catégorie (impacts, particules, morceaux, explosions, effets animés, bombe,
-   fumée des missiles) : masque des objets gardés, puis pièces. Les explosions (3) sont toutes gardées : chaque
+   fumée des missiles) : masque des objets gardés, puis pièces. Règle (demande de l'utilisateur) : chaque
+   effet diminue de FULL à LIGHT puis à MIN, aucun ne disparaît. Les explosions (3) sont toutes gardées : chaque
    vaisseau détruit a la sienne, seulement avec moins de boules de feu. La fumée bleue des missiles téléguidés
-   (6) : une bouffée sur 4 (LIGHT), sur 8 (MIN), la traînée reste visible. */
-#define UNE_SUR(n)  (0x8000 | ((n) - 2) << 13)
+   (6) : une bouffée sur 2 (LIGHT), sur 4 (MIN), dans la moitié de la traînée proche du missile (crs_t_fumee). */
+#define UNE_SUR(n)  (0x8000 | ((n) - 3) / 2 << 13)
 static const u16 filtres[CRS_EFFETS_NB][2][8] = {
 	{ { 0, 0, 0, 0, 0, 0, 0, 0 }, { 0 } },                                                    /* FULL */
-	{ { 1, 0xFFFF, 1, 0, 1, 1, 3, 0 }, { 0, 0, 0, UNE_SUR(3), UNE_SUR(3), 0, 0, 0 } },         /* LIGHT (un impact sur 2) */
-	{ { 0xFFFF, 0xFFFF, 0xFFFF, 0, 3, 3, 7, 0 }, { 0, 0, 0, UNE_SUR(4), UNE_SUR(4), 0, 0, 0 } },/* MIN */
+	{ { 1, 3, 1, 0, 1, 1, 1, 0 }, { 0, 0, 0, UNE_SUR(5), UNE_SUR(5), 0, 0, 0 } },         /* LIGHT (un impact sur 2) */
+	{ { 3, 7, 3, 0, 3, 3, 3, 0 }, { 0, 0, 0, UNE_SUR(9), UNE_SUR(9), 0, 0, 0 } },/* MIN (un impact et un gros morceau sur 4) */
 };
 void crs_effets(u16 niveau)
 {
@@ -65,6 +66,38 @@ void crs_effets(u16 niveau)
 	memcpy(crs_pieces, filtres[niveau][1], sizeof(crs_pieces));
 }
 CrsObjet *crs_obj_ptr __attribute__((used));
+
+/* EFFECTS MIN, en jeu : un tir ennemi sur trois et une explosion de boss sur trois ne sont pas créés (crs_talons.s) */
+u16 crs_moins __attribute__((used));
+u16 crs_tir_rang __attribute__((used));
+/* tirs du vaisseau espacés (crs_t_tir_cadence) : 0 = cadence d'origine (FULL, démonstration), 1 = LIGHT, 2 = MIN */
+u16 crs_tir_pas __attribute__((used));
+u16 crs_tir_degats[2] __attribute__((used));        /* salve en cours : tir central, tirs latéraux */
+u8 crs_fumee_rang[128] __attribute__((used));     /* fumée des missiles (crs_talons.s) : rang par objet */
+/* explosion demandée par l'objet en cours : TRUE si elle est supprimée. Boss : routines d'objet (adresses d'origine)
+   des boss de chaque stage et de leurs parties ; F_010380 et F_0107de : émetteurs des explosions en chaîne (boss et
+   gros vaisseaux ; plusieurs explosions chacun, il en reste toujours) */
+__attribute__((used, noinline)) u16 crs_c_explosion_boss(void)
+{
+	static const struct { u32 debut, fin; } boss[] = {
+		{ 0x010380, 0x010382 }, { 0x0107DE, 0x0107E0 },  /* émetteurs */
+		{ 0x0188D0, 0x0188D2 }, { 0x0193F8, 0x01B31A },  /* stages 1, 2, 3 */
+		{ 0x01D29C, 0x01DEB2 },                      /* stage 4 */
+		{ 0x01F8C8, 0x0209C2 },                      /* stage 6 */
+		{ 0x022B3A, 0x023D24 },                      /* stage 5 */
+		{ 0x0263B0, 0x02AE1C },                      /* stage 7 */
+	};
+	static u16 rang;
+	u32 f = *(const u32 *)((const u8 *)crs_obj_courant + 0x24) - (u32)crs_texte;
+	for (u16 i = 0; i < sizeof(boss) / sizeof(boss[0]); i++)
+		if (f >= boss[i].debut && f < boss[i].fin)
+		{
+			if (++rang < 3) return FALSE;
+			rang = 0;
+			return TRUE;
+		}
+	return FALSE;
+}
 
 /* mesure du temps (lignes vidéo) : instants relevés pendant l'image de logique, lus sous MAME */
 u32 crs_profil[8] __attribute__((used));
@@ -161,6 +194,9 @@ void crs_partie(u16 mode)
 	CRS_L(CRS_OFF_hi_score) = score_meilleur();      /* D_04a0a6 : premier rang de la table (score.c) */
 	crs_mode_jeu = jeu;
 	crs_effets(crs_options.effets);
+	crs_moins = jeu && crs_options.effets == CRS_EFFETS_MINIMUM;
+	crs_tir_rang = 0;
+	crs_tir_pas = !jeu ? 0 : crs_options.effets == CRS_EFFETS_MINIMUM ? 2 : crs_options.effets ? 1 : 0;
 	if (jeu)
 	{
 		/* partie à la manette : ce que fait l'écran titre d'origine (L_003f5c) avant d'appeler boucle_jeu ;
@@ -276,9 +312,11 @@ bool crs_image(void)
 		}
 	}
 	PROFIL(0);
-	APPEL(rang_et_debug);                            /* F_004338 : rang toutes les 128 images */
-	VPROF(0);
+	/* avant rang_et_debug, qui exécute aussi le script du stage : celui de la fin du jeu dessine lui-même des sprites
+	   (étincelles, passants des rues de « the real world »), envoyés par l'original juste après lui (attente_image) */
 	crs_tampons_vides();
+	VPROF(0);
+	APPEL(rang_et_debug);                            /* F_004338 : rang toutes les 128 images, script du stage */
 	VPROF(1);
 	crs_appel((u32)crs_ram + CRS_RAMF_collisions_efface, 0, 0, 0);
 	VPROF(2);

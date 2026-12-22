@@ -54,9 +54,26 @@
     "010bfe": "crs_t_obj_a0_4",
     "0101d2": "crs_t_obj_a0_5",
     "00ffaa": "crs_t_obj_a0_5",
-    "0109f8": "crs_t_spr_a0_6",
+    "0109f8": "crs_t_fumee",
     "0168cc": "crs_t_chaine_0",
     "016cde": "crs_t_chaine_1"
+  },
+  "tests_detournes_notes": "Création d'un tir ennemi (7 routines) : le test de D_059390 (tirs bloqués pendant une bombe) devient crs_t_tir_permis, qui en refuse aussi un sur trois avec EFFECTS MIN.",
+  "tests_detournes": {
+    "010c38": ["059390", "crs_t_tir_permis"],
+    "010d84": ["059390", "crs_t_tir_permis"],
+    "010f0c": ["059390", "crs_t_tir_permis"],
+    "0110f0": ["059390", "crs_t_tir_permis"],
+    "01125a": ["059390", "crs_t_tir_permis"],
+    "0113a6": ["059390", "crs_t_tir_permis"],
+    "0126e8": ["059390", "crs_t_tir_permis"]
+  },
+  "appels_detournes_notes": "Création d'une explosion (F_00ff3a, F_00ffd0, F_0100b2) : avec EFFECTS MIN, une sur trois n'est pas créée quand elle vient d'un boss (crs_c_explosion_boss).",
+  "appels_detournes": {
+    "01097e": ["0040b6", "crs_t_fumee_alloue"],
+    "00ff46": ["0040b6", "crs_t_explosion_alloue"],
+    "00ffde": ["0040b6", "crs_t_explosion_alloue"],
+    "0100c0": ["0040b6", "crs_t_explosion_alloue"]
   },
   "exclure": ["0056ae", "005574", "005a3a", "0301f6", "0303a2", "02cbda", "02cf3a", "02cf40", "002336"],
   "code_ram": [["02f3cc", "02f922"]],
@@ -69,8 +86,14 @@
   "base_x68": "065ae0",
   "etat_initial": "extraction/trace_cpu/etat_boucle_jeu_demo.bin",
   "fonctions_ajoutees": ["004338"],
-  "remplacements_notes": "00671a..006768 : boucle finale de vaisseau_tir (déplacement des 30 tirs du vaisseau, F_02f3cc, sprite, emplacements libres), crs_talons.s.",
-  "remplacements": {"00671a": ["006768", "crs_t_tirs_vaisseau"]},
+  "remplacements_notes": "00671a..006768 : boucle finale de vaisseau_tir (déplacement des 30 tirs du vaisseau, F_02f3cc, sprite, emplacements libres), crs_talons.s. 0064ee, 006578, 006644, 0066c4 : cadence et dégâts des tirs du vaisseau selon EFFECTS (crs_t_tir_cadence).",
+  "remplacements": {
+    "00671a": ["006768", "crs_t_tirs_vaisseau"],
+    "0064ee": ["0064fc", "crs_t_tir_cadence"],
+    "006578": ["006584", "crs_t_tir_centre"],
+    "006644": ["006652", "crs_t_tir_cote1"],
+    "0066c4": ["0066d0", "crs_t_tir_cote2"]
+  },
   "correctifs": [
     ["00407c", 2, "0080"],
     ["004082", 2, "007f"]

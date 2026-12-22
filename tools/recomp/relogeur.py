@@ -474,6 +474,22 @@ class Projet:
                 raise SystemExit(f"appels_talons : {r:06x} n'est pas le retour d'un jsr abs.l vers un talon")
             struct.pack_into(">I", rom, A_TEXTE + r - 4, sym(nom))
             n += 1
+        # appels redirigés vers une routine Mega Drive qui complète l'originale : {adresse de retour du jsr abs.l :
+        # [routine d'origine appelée, symbole]}
+        for r, (cible, nom) in self.cfg.get("appels_detournes", {}).items():
+            r = h(r)
+            if x.text[r - 6:r - 4] != b"\x4e\xb9" or self.relocs.get(r - 4) != h(cible):
+                raise SystemExit(f"appels_detournes : {r:06x} n'est pas le retour d'un jsr abs.l vers {cible}")
+            struct.pack_into(">I", rom, A_TEXTE + r - 4, sym(nom))
+            n += 1
+        # tests remplacés : {adresse d'un tst.w D_x.l : [x, symbole]} -> jsr symbole.l (même taille), qui rend les
+        # indicateurs du test et ne change aucun registre
+        for a, (var, nom) in self.cfg.get("tests_detournes", {}).items():
+            a = h(a)
+            if x.text[a:a + 2] != b"\x4a\x79" or self.relocs.get(a + 2) != h(var):
+                raise SystemExit(f"tests_detournes : {a:06x} n'est pas un tst.w D_{var}.l")
+            struct.pack_into(">HI", rom, A_TEXTE + a, 0x4EB9, sym(nom))
+            n += 1
         # plages de code remplacées : {début : [fin, symbole]} -> jsr symbole.l ; jmp fin.l (la routine Mega Drive
         # fait tout le travail de la plage ; rien d'autre ne doit sauter à l'intérieur)
         for d, (fb, nom) in self.cfg.get("remplacements", {}).items():

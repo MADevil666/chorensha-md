@@ -195,7 +195,12 @@ static void valeur(u16 i)
 	case C_JK: facteur(v, o->vitesse, 0x30); break;             /* vitesse d'origine : $30 */
 	case C_BOSS: t = o->boss_seul ? "[on] " : "[off]"; break;
 	case C_PUISSANCE: v[0] = '0' + o->puissance; v[1] = 0; break;
-	case C_EFFETS: t = effets[o->effets]; break;
+	case C_EFFETS:
+		t = effets[o->effets];
+		/* au milieu de la marge (colonnes 0 à 5), à gauche du curseur : un tiers de tirs ennemis en moins, plus la difficulté d'origine */
+		if (o->effets == CRS_EFFETS_MINIMUM) hud_easy(1, ligne(i));
+		else hud_efface(1, ligne(i), 4, 1);
+		break;
 	case C_PLAN: t = o->plan_boss ? "[on] " : "[off]"; break;
 	case C_TOURELLES: t = o->tourelles ? "[merged]" : "[normal]"; break;
 	case C_OMBRE: t = o->ombre ? "[on] " : "[off]"; break;
@@ -209,9 +214,11 @@ static void valeur(u16 i)
 /* jauges des réglages MEGA DRIVE (à droite, colonnes 29 à 38) : NO FLICKER (peu de sprites qui clignotent), SPEED
    (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. Points retirés d'après les mesures
    sous MAME (2026-12-21, partie identique au pilote automatique) :
-   - EFFECTS, stage 5 : FULL / LIGHT / MIN = 7664 / 7515 / 7372 images vidéo, table pleine 3120 / 2081 / 1753,
-     explosions coupées 1524 / 769 / 495 (tirs et ennemis : pareil) ; qualité : explosions entières / 1 boule sur 3 /
-     presque rien ;
+   - EFFECTS (remesuré le 2026-12-22, stages 1, 4 et 5 et boss 2 cumulés, 4000 étapes chacun) : FULL / LIGHT / MIN =
+     24715 / 22205 / 20069 images vidéo (-10,2 %, -18,8 %), table pleine 6218 / 1219 / 459 (tirs du vaisseau espacés à
+     dégâts égaux : 18 / 12 / 9 à l'écran en moyenne) ; qualité : tout / 1 boule
+     d'explosion sur 5, 1 impact et 1 gros débris sur 2, 1 débris fin sur 4 / 1 boule sur 9, 1 impact et 1 gros débris
+     sur 4, 1 débris fin sur 8, un tiers de tirs ennemis et d'explosions de boss en moins ;
    - BOSS PLANE, boss final : OFF 7883 images contre 7327 (+7,6 %), objets coupés 1458 contre 229, sprites du jeu
      615 contre 287 ; ON : pas d'éclair quand le boss est touché, couche avant du décor retirée pendant le boss ;
    - TURRETS, stage 5 : MERGED 7930 images contre 7515 (+5,5 %), sprites du jeu coupés 281 contre 579 ;
@@ -220,8 +227,8 @@ static void valeur(u16 i)
 #define JAUGE           5
 static void jauges(void)
 {
-	static const u8 effetsF[CRS_EFFETS_NB] = { 2, 1, 0 }, effetsS[CRS_EFFETS_NB] = { 2, 1, 0 },
-	                effetsQ[CRS_EFFETS_NB] = { 0, 1, 3 };
+	static const u8 effetsF[CRS_EFFETS_NB] = { 3, 1, 0 }, effetsS[CRS_EFFETS_NB] = { 3, 1, 0 },
+	                effetsQ[CRS_EFFETS_NB] = { 0, 1, 2 };
 	const CrsOptions *o = &crs_options;
 	s16 f = JAUGE - effetsF[o->effets] - (o->plan_boss ? 0 : 2) - (o->tourelles ? 0 : 1);
 	s16 s = JAUGE - effetsS[o->effets] - (o->plan_boss ? 0 : 3) - (o->tourelles ? 2 : 0);

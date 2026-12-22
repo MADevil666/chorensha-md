@@ -62,6 +62,7 @@ void crs_partie(u16 mode);
 void crs_fin_partie(void);      /* fin d'une partie à la manette : point de reprise (D_04a0ea -> D_04a0dc) */
 void crs_tampons_vides(void);
 /* effets : 0 = d'origine, 1 = allégés, 2 = minimum (crs_filtre, crs_talons.s) ; puissance : niveau de tir de départ */
+/* minimum : aussi un tir ennemi sur trois et une explosion de boss sur trois en moins (crs_moins, crs.c) */
 enum { CRS_EFFETS_ORIGINE, CRS_EFFETS_LEGERS, CRS_EFFETS_MINIMUM, CRS_EFFETS_NB };
 typedef struct {
 	u16 muteki;             /* MUTEKI (cfg_muteki) : invincibilité */

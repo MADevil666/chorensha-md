@@ -42,6 +42,12 @@ def pixel(pcg, m, u, v):
 EFFACES = {341: (15,), 342: (15,), 344: (15,), 345: (15,)}
 
 
+# couples (motifs, palettes) absents des relevés, à convertir d'avance : sprites dessinés par le script de la fin du jeu
+# (« the real world ») : débris qui flottent (L_00d8b4) et passants des rues (F_00c2d6). Convertis à la volée (4 par
+# image au plus), une partie manquerait à chaque image.
+FIN_DU_JEU = ((range(0xB4, 0x104), (10,)), (range(0x104, 0x114), (3, 7, 8)))
+
+
 def efface(data, base, lignes):
     for v in lignes:
         for t in (0, 2):                            # tuiles gauche et droite de la moitié basse (v >= 8)
@@ -103,6 +109,21 @@ def main():
                 nconv += 1
                 conv_r += bytes(conv[p][b] for b in r)
         compte[(W, H)] = compte.get((W, H), 0) + 1
+    ajouts = 0
+    for motifs, pals in FIN_DU_JEU:
+        for m in motifs:
+            # motif réduit s'il existe ; sinon le motif d'origine, sauf ceux des objets composés (leurs index servent
+            # aussi dans spr_conv_miroir.bin, qui n'a pas ces ajouts)
+            cible = reduit[m * 4] >> 16 or (m if m not in objets else None)
+            if cible is None:
+                continue
+            for p in pals:
+                if index[p][cible] == 0xFFFF:
+                    index[p][cible] = nconv
+                    nconv += 1
+                    ajouts += 1
+                    conv_r += bytes(conv[p][b] for b in pcg_r[cible * 128:cible * 128 + 128])
+    print(f"reduit_md : {ajouts} couples ajoutés pour la fin du jeu")
     print(f"reduit_md : {libre - n} motifs réduits " + ", ".join(f"{w}x{h} : {c}" for (w, h), c in sorted(compte.items())))
     fichiers = {
         "xsp_pcg_r.bin": bytes(pcg_r),

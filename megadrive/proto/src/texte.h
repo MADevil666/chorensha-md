@@ -11,6 +11,7 @@ u16  texte_attr(char c, bool prio);
 /* chaîne décalée d'une demi-case à droite : strlen(s) + 1 tuiles chargées à partir de « tuile » */
 void texte_decale(u16 tuile, const char *s);
 /* deux tuiles « point » (vert, rouge) à partir de « tuile », fond noir opaque : jauges du menu CONFIGURE */
+void texte_easy(u16 tuile);               /* « [EASY] » étroit : 4 tuiles */
 void texte_points(u16 tuile);
 /* chiffres 0 à 9 en rouge (couleurs des minuscules) : 10 tuiles à partir de « tuile » */
 void texte_chiffres_rouges(u16 tuile);
