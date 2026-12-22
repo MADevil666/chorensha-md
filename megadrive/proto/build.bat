@@ -32,8 +32,11 @@ rem motifs convertis retournes (pieces retournees des blocs de sprites)
 python -I "%PROJET%\tools\reduit_md.py" "%ICI%res\crs\xsp_pcg.bin" "%ICI%res\crs\spr_conv.bin" "%ICI%res\crs\spr_index.bin" "%ICI%src\crs\crs_spr_pal.h" "%ICI%res\crs\xsp_frm.bin" "%ICI%res\crs" || exit /b 1
 python -I "%PROJET%\tools\miroir_conv.py" "%ICI%res\crs\spr_conv.bin" "%ICI%res\crs\spr_conv_miroir.bin" || exit /b 1
 
-rem images du boss final pour le plan A (crs_plan.c)
-python -I "%PROJET%\tools\plan_boss_md.py" "%ICI%res\crs\xsp_ref.bin" "%ICI%res\crs\xsp_frm.bin" "%ICI%res\crs\xsp_pcg.bin" "%ICI%src\crs\crs_spr_pal.h" "%ICI%src\crs\plan_boss.h" || exit /b 1
+rem decor des boss du plan A, couche avant et fond reunis en une image (decor.c)
+python -I "%PROJET%\tools\decor_fusion_md.py" "%ICI%res\bg_chips.png" "%ICI%res\bg_end.png" "%ICI%res\map_bg0.bin" "%ICI%res\map_bg1.bin" "%ICI%src\decor_pal.h" "%PROJET%\original\x68000\extrait\CRS68K\assets_tgz\XSP_DAT" "%ICI%src\decor_fusion.h" || exit /b 1
+
+rem images des boss pour le plan A (crs_plan.c)
+python -I "%PROJET%\tools\plan_boss_md.py" "%ICI%res\crs\xsp_ref.bin" "%ICI%res\crs\xsp_frm.bin" "%ICI%res\crs\xsp_pcg.bin" "%PROJET%\extraction\palettes_jeu\niveau1_sprites.pal" "%ICI%src\crs\plan_boss.h" || exit /b 1
 
 rem effets pre-composes (explosions) : gros sprites a la place des pieces (crs_spr.c)
 python -I "%PROJET%\tools\precompose_md.py" "%PROJET%\tools\recomp\config_proto.json" "%ICI%res\crs" "%ICI%src\crs" || exit /b 1

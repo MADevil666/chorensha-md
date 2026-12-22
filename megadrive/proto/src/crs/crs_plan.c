@@ -21,12 +21,17 @@
 	  en fondu au décompte de fin de stage (decor_bonus), ou au début du stage suivant (decor.c) ;
 	- image plus demandée : le plan est aussitôt caché (défilé sur ses rangées vides, ou effacé pour une grande
 	  image), puis rendu vide après ABSENCE images ; image d'un autre jeu : rendu tout de suite.
-	Limites : toujours la palette normale — les éclairs quand le boss est touché ne sont pas montrés.
+	Couleurs : pendant le boss, le décor tient sur PAL2 (decor.c, decor_fusion.h) et PAL3 porte la palette d'origine du
+	boss. Ses éclairs (blanc : touché, rouge : presque détruit) ne changent que ces 16 couleurs. Les objets de la même
+	palette restés en sprites l'utilisent aussi (crs_spr_pal_vraie).
+	Limite : les parties du boss du stage 7 (centre, deux bras) clignotent séparément dans l'original ; ici, une
+	seule palette pour tout le plan : le boss entier fait l'éclair de la partie touchée.
 */
 #include "crs.h"
 #include "../decor.h"
 
-typedef struct { u16 nTuiles; const u32 *tuiles; } PlanJeu;          /* tuiles chargées ensemble en VRAM */
+/* tuiles chargées ensemble en VRAM ; palette X68000 du boss, ses couleurs et celles de ses éclairs (15, 14, 10) */
+typedef struct { u16 nTuiles; const u32 *tuiles; u16 pal; const u16 (*couleurs)[16]; } PlanJeu;
 typedef struct { u16 numero, miroir; s16 dx, dy; } PlanComp;
 typedef struct { u16 jeu; s16 minx8, miny8; u16 cols, rows; const u16 *carte; u16 nComp; const PlanComp *comp; } PlanImage;
 #include "plan_boss.h"
@@ -34,7 +39,7 @@ typedef struct { u16 jeu; s16 minx8, miny8; u16 cols, rows; const u16 *carte; u1
 u16 crs_spr_emprunte(u16 n);
 void crs_spr_rend(void);
 
-#define EMPLACEMENTS    120             /* au plus, emplacements de 4 tuiles empruntés au cache : 480 tuiles */
+#define EMPLACEMENTS    124             /* au plus, emplacements de 4 tuiles empruntés au cache : 496 tuiles */
 #define TUILES_IMAGE    48              /* tuiles envoyées par image pendant le chargement (1,5 Ko de DMA) */
 #define ABSENCE         30
 #define RANGEES         64              /* hauteur du plan */
@@ -75,6 +80,12 @@ void crs_plan_efface(bool toutDeSuite)
 	sale0 = RANGEES; sale1 = 0;
 	VDP_clearTileMapRect(BG_A, 0, 0, 32, RANGEES);
 }
+/* prêtée au décor (bascule vers l'image réunie et retour) quand le boss n'est pas sur le plan */
+u16 *crs_plan_tampon(bool vide)
+{
+	if (vide) memset(miroir, 0, RANGEES * 32 * 2);
+	return miroir;
+}
 static void envoi_plan(void)
 {
 	crs_plan_octets = 0;
@@ -105,12 +116,13 @@ void crs_plan_raz(void)
 	if (!miroir) miroir = MEM_alloc(RANGEES * 32 * 2);
 	libere();
 	annonce = FALSE;
+	crs_spr_pal_vraie(16);
 }
 
 /* emprunte la place des tuiles du jeu j et commence son chargement ; FALSE si le cache ne peut pas la prêter */
 static bool charge(u16 j)
 {
-	/* seulement ce que le jeu demande (le plus gros : 473 tuiles, 119 emplacements) : le cache garde au moins
+	/* seulement ce que le jeu demande (le plus gros : stage 7, 123 emplacements) : le cache garde au moins
 	   CACHE_MIN emplacements (crs_spr.c) et n'en a que 182 depuis les tuiles du HUD ajoutées ; 120 fixes ne
 	   passaient plus, aucun boss n'allait sur le plan */
 	u16 n = (plan_jeux[j].nTuiles + 3) / 4;
@@ -295,12 +307,26 @@ u16 crs_plan_sonde[2] __attribute__((used));
    derrière le boss dans l'original, ils passent en sprites de priorité basse, derrière le plan (crs_spr.c) */
 u16 crs_plan_prio;
 static void plan_image(u16 nV);
+/* PAL3 : couleurs du boss, normales ou d'éclair, dès que le décor l'a libérée */
+static u8 teinte, teinteVue = 0xFF, jeuVu;
+static void couleurs(void)
+{
+	if (!decor_ligne_libre()) { teinteVue = 0xFF; return; }
+	if (etat == LIBRE && teinteVue == 0xFF) return;         /* pas encore de boss */
+	if (teinteVue == teinte && jeuVu == jeu) return;
+	teinteVue = teinte;
+	jeuVu = jeu;
+	crs_spr_pal_vraie(plan_jeux[jeu].pal);
+	PAL_setColors(48, plan_jeux[jeu].couleurs[teinte], 16, DMA_QUEUE);
+}
 void crs_plan_image(u16 nV)
 {
+	teinte = 0;
 	crs_plan_prio = 0;
 	differe = TRUE;
 	plan_image(nV);
 	differe = FALSE;
+	couleurs();
 	envoi_plan();
 	crs_plan_sonde[0] = (etat << 12) | (montree << 8) | (img ? (u16)(img - plan_images) : 0xFF);
 	crs_plan_sonde[1]++;
@@ -369,6 +395,12 @@ static void plan_image(u16 nV)
 		VDP_setVerticalScrollVSync(BG_A, (img->rows << 3) & 511);
 	else VDP_setVerticalScrollVSync(BG_A, -y0);
 	crs_plan_prio = o->attr & 0x3F;
+	/* éclair : palette 15, 14 ou 10 demandée pour une partie du boss au moins (15, touché, l'emporte) */
+	for (u16 c = 0; c < im->nComp; c++)
+	{
+		u16 pal = (crs_obj_tampon[idx[c]].attr >> 8) & 15, t = pal == 15 ? 1 : pal == 14 ? 2 : pal == 10 ? 3 : 0;
+		if (t && (!teinte || t < teinte)) teinte = t;
+	}
 	/* objets de l'image retirés des sprites */
 	u16 d = nV;
 	for (u16 i = nV; i < n; i++)

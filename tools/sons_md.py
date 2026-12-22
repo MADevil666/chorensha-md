@@ -126,8 +126,12 @@ def ecrit_si_change(chemin, texte):
 # de l'utilisateur : pour chaque morceau, toutes les répartitions des voies habituelles (5 FM + 3 PSG, attribution
 # note par note --dyn) et --auto ont été rendues (MAME vgmplay) et comparées au rendu YM2151 d'origine (notes par
 # chroma, timbre par spectre mel) ; la plus proche est retenue.
+# sz2_b1 (boss des stages 1 à 5), reprise le 2026-12-22 à sa demande : percussions corrigées (--dt2, --bruit), et
+# mélodie en FM au lieu du carré du PSG de 29 à 67 s (voix 6 avec la voix 4 sur la voie FM 3 en mode spécial) ;
+# transition de 27 à 29 s : la mélodie prend les voies des basses, muettes à ce moment.
 OPTIONS_MUSIQUE = {
-    "sz2_b1": ["--dyn", "--fm", "1,2,3,5,8", "--psg", "4,6,7"],
+    "sz2_b1": ["--dyn", "--dt2", "--bruit", "0,-8", "--plan",
+               "0:1,2,3,5,8:4,6,7/27.35:3,6,7,5,8:4,1,2/28.9:1,2,3,6,8:4,5,7/29.35:1,2,6+4,5,8:3,7:duo/67.05:1,2,3,5,8:4,6,7"],
     "sz2_b2": ["--dyn", "--fm", "1,3,6,7,8", "--psg", "2,4,5"],
     "sz2_b3": ["--dyn", "--fm", "1,2,3,5,6", "--psg", "4,7,8"],
     "sz2_end": ["--dyn", "--fm", "1,2,3,6,8", "--psg", "4,5,7"],

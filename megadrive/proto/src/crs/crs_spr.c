@@ -17,6 +17,7 @@
 #include "crs_spr_pal.h"
 #include "crs_pre_md.h"
 #include "../texte.h"
+#include "../decor.h"
 
 extern const u8 crs_xsp_pcg[];
 extern const u8 crs_spr_conv_rom[];
@@ -48,12 +49,37 @@ VDPSprite *crs_spr_out_fin __attribute__((used));
 
 static u16 cacheBase, cacheN, cacheTotal;
 static u16 prio;                                /* 0x8000 en shadow/highlight (sinon assombris par le décor) */
+/* pendant un boss du plan A (crs_plan.c), PAL3 porte les vraies couleurs de sa palette X68000 : les sprites de cette
+   palette l'utilisent aussi, avec leurs motifs d'origine, sans conversion (16 : aucune) */
+static u16 palVraie = 16;
+#define CONV_VRAIE      0xFFFE
+static inline u16 conv_de(u16 pal, u16 motif) { return pal == palVraie ? CONV_VRAIE : crs_spr_index[pal][motif]; }
 void crs_spr_mode_sh(bool sh)
 {
 	crs_spr_sh = sh;
 	prio = sh ? 0x8000 : 0;
 	for (u16 b = 0; b < 256; b++)
-		crs_spr_attr[b] = TILE_ATTR_FULL(PAL0 + crs_spr_ligne_de[b & 15], sh, (b >> 7) & 1, (b >> 6) & 1, cacheBase);
+		crs_spr_attr[b] = TILE_ATTR_FULL((b & 15) == palVraie ? PAL3 : PAL0 + crs_spr_ligne_de[b & 15], sh, (b >> 7) & 1, (b >> 6) & 1, cacheBase);
+}
+extern u8 crs_spr_blocDe[256];
+void crs_spr_pal_vraie(u16 pal)
+{
+	if (pal == palVraie) return;
+	/* motifs en VRAM de l'ancienne et de la nouvelle palette : à recharger */
+	for (u16 s = 0; s < 256; s++)
+	{
+		u16 k = crs_spr_cleDe[s], p = (k >> 11) & 15, m = k & 0x7FF;
+		if (k == 0xFFFF || (p != pal && p != palVraie)) continue;
+		if (!(k & 0x8000))
+		{
+			if (crs_spr_slotDe[m] == s + 1) crs_spr_slotDe[m] = 0;
+			if (crs_spr_slotDe[NB_MOTIFS + m] == s + 1) crs_spr_slotDe[NB_MOTIFS + m] = 0;
+		}
+		crs_spr_cleDe[s] = 0xFFFF;
+		crs_spr_blocDe[s] = 0;
+	}
+	palVraie = pal;
+	crs_spr_mode_sh(crs_spr_sh);
 }
 u16 crs_spr_cacheN __attribute__((used));            /* = cacheN, pour crs_spr_a.s */
 static u16 aiguille, nEnvois, nConv, nDma;
@@ -153,7 +179,8 @@ static void charge_dans(u16 s, u16 motif, u16 pal, u16 conv)
 	if (prec) crs_spr_slotDe[NB_MOTIFS + motif] = prec;
 	crs_spr_slotDe[motif] = s + 1;
 	const u8 *src;
-	if (conv != 0xFFFF) src = crs_spr_conv_rom + ((u32)conv << 7);
+	if (conv == CONV_VRAIE) src = crs_xsp_pcg + ((u32)motif << 7);
+	else if (conv != 0xFFFF) src = crs_spr_conv_rom + ((u32)conv << 7);
 	else
 	{
 		/* couple non relevé : conversion des couleurs à la volée */
@@ -208,7 +235,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge(u16 motif, u16 pal)
 {
 	crs_spr_compte[0]++;
 	if (nEnvois >= MAX_ENVOIS || nDma >= MAX_DMA) { crs_spr_refus++; return -1; }
-	u16 conv = crs_spr_index[pal][motif];
+	u16 conv = conv_de(pal, motif);
 	if (conv == 0xFFFF && nConv >= MAX_CONV) return -1;
 	u16 s = victime(1);
 	if (s == 0xFFFF) return -1;
@@ -221,7 +248,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge2(u16 m1, u16 m2, u16 pal)
 {
 	crs_spr_compte[0] += 2;
 	if (nEnvois + 2 > MAX_ENVOIS || nDma + 2 > MAX_DMA) { crs_spr_refus++; return -1; }
-	u16 c1 = crs_spr_index[pal][m1], c2 = crs_spr_index[pal][m2];
+	u16 c1 = conv_de(pal, m1), c2 = conv_de(pal, m2);
 	if (nConv + (c1 == 0xFFFF) + (c2 == 0xFFFF) > MAX_CONV) return -1;
 	u16 s = victime(2);
 	if (s == 0xFFFF) return -1;
@@ -248,7 +275,12 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 	u16 dma = h == 1 ? n : 2 * n;
 	if (nEnvois + n > MAX_ENVOIS || nDma + dma > MAX_DMA) { crs_spr_refus++; return -1; }
 	u16 c[4], besoin = 0;
-	for (u16 i = 0; i < n; i++) { c[i] = crs_spr_index[(k[i] >> 11) & 15][k[i] & 0x7FF]; besoin += c[i] == 0xFFFF; }
+	for (u16 i = 0; i < n; i++) 
+	{
+		c[i] = conv_de((k[i] >> 11) & 15, k[i] & 0x7FF);
+		/* vraies couleurs, pièce retournée : pas en ROM, retournée ici */
+		besoin += c[i] == 0xFFFF || (c[i] == CONV_VRAIE && ((desc >> i) & 1));
+	}
 	if (nConv + besoin > MAX_CONV) return -1;
 	u16 s = victime(n);
 	if (s == 0xFFFF) return -1;
@@ -265,7 +297,8 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 		crs_spr_cleDe[s + i] = k[i] | 0x8000;
 		crs_spr_vuA[s + i] = crs_spr_image;
 		bool ret = (desc >> i) & 1;
-		if (c[i] != 0xFFFF) src[i] = (ret ? crs_spr_conv_miroir : crs_spr_conv_rom) + ((u32)c[i] << 7);
+		if (c[i] == CONV_VRAIE && !ret) src[i] = crs_xsp_pcg + ((u32)(k[i] & 0x7FF) << 7);
+		else if (c[i] < CONV_VRAIE) src[i] = (ret ? crs_spr_conv_miroir : crs_spr_conv_rom) + ((u32)c[i] << 7);
 		else
 		{
 			/* couple non relevé : conversion à la volée (et retournement : colonnes de 8 pixels échangées,
@@ -279,7 +312,8 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 				for (u16 j = 0; j < 128; j += 4)
 					for (u16 b = 0; b < 4; b++)
 					{
-						u8 v = t[p[(j ^ 64) + 3 - b]];
+						u8 v = p[(j ^ 64) + 3 - b];
+						if (c[i] != CONV_VRAIE) v = t[v];
 						d[j + b] = (v << 4) | (v >> 4);
 					}
 			src[i] = d;
@@ -593,6 +627,7 @@ static bool reprise(u16 nObj, u16 nSpr, const CrsObjet *obj, const CrsSprite *sp
 static u16 rotationE, rotationT, rotationO, rotationD;
 extern u16 crs_plan_prio;
 #define RESERVE_O       24
+#define RESERVE_T       8               /* dont, pour les tirs du vaisseau, quand les tirs ennemis ne passent pas tous */
 static u16 besoinO;     /* sprites réservés aux objets composés du jeu (crs_spr_affiche) */
 
 u16 crs_table_pret __attribute__((used));
@@ -629,7 +664,8 @@ void crs_spr_affiche(void)
 	   (rotation du point de départ) ou qui perd des morceaux sur les lignes chargées, pas les tirs.
 	   Une part des 80 sprites (au plus RESERVE_O, selon ce que les objets ont pris à l'image précédente) reste
 	   réservée aux objets : pendant une vague de tirs très dense, ce sont les tirs qui alternent (rotation),
-	   et le boss reste au moins en partie à l'écran au lieu de disparaître. */
+	   et le boss reste au moins en partie à l'écran au lieu de disparaître. De même RESERVE_T pour les tirs du
+	   vaisseau, qui alternent alors au lieu de disparaître tous. */
 	u16 nV = crs_nb_obj_vaisseau, nObj = crs_nb_objets(), nS = crs_nb_sprites();
 	u16 nT = crs_nb_sprites_t();
 	u16 nObjE = crs_nb_objets_e(), nE = nObjE + crs_nb_sprites_e();
@@ -647,7 +683,8 @@ void crs_spr_affiche(void)
 	}
 	crs_plan_image(nV);                             /* boss final sur le plan A (crs_plan.c) */
 	/* tuiles du plan envoyées à cette image : autant de motifs en moins, pour tenir dans le retour de trame */
-	nEnvois = crs_plan_octets >> 7;
+	nEnvois = (crs_plan_octets + decor_octets) >> 7;
+	decor_octets = 0;
 	if (nEnvois > MAX_ENVOIS / 2) nEnvois = MAX_ENVOIS / 2;
 	nObj = crs_nb_objets();
 	/* boss sur le plan (priorité haute) : les objets que l'original dessine derrière lui (priorité XSP inférieure)
@@ -664,6 +701,8 @@ void crs_spr_affiche(void)
 				nD++;
 			}
 	u16 reserve = nObj > nV ? besoinO : 0;
+	u16 reserveT = nT < RESERVE_T ? nT : RESERVE_T;
+	if (reserve < reserveT) reserve = reserveT;
 	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES - reserve;
 	bool ok = TRUE;
 	VDPSprite *m0 = crs_spr_out, *m1, *m2;
@@ -672,7 +711,7 @@ void crs_spr_affiche(void)
 	m1 = m2 = m0;
 	/* coupures du premier passage (0 : non ; 1 : sprites simples coupés, tirs du vaisseau pas affichés ;
 	   2 : tirs du vaisseau coupés) et où, pour la seconde chance */
-	u16 coupe = 0, cDebut = 0, cArret = 0;
+	u16 coupe = 0, cDebut = 0, cArret = 0, tDebut = 0, tArret = 0;
 	if (nV && !groupe(nV, 0, crs_obj_tampon, crs_spr_tampon, &rien)) { crs_spr_sature[0]++; ok = FALSE; m1 = m2 = crs_spr_out; }
 	else
 	{
@@ -684,6 +723,9 @@ void crs_spr_affiche(void)
 		{
 			crs_spr_sature[0]++; m2 = crs_spr_out;
 			coupe = 1; cDebut = gDebut; cArret = gArret;
+			crs_spr_out_fin += reserveT;
+			tArret = 0xFFFF;
+			if (nT) { groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT); tDebut = gDebut; tArret = gArret; }
 		}
 		else if ((m2 = crs_spr_out, nT) && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT))
 		{
@@ -727,7 +769,7 @@ void crs_spr_affiche(void)
 		{
 			crs_spr_sature2[0]++;
 			coupe = 0;
-			if (nT && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT)) ok = FALSE;
+			if (tArret != 0xFFFF && !reprise(0, nT, crs_obj_tampon, crs_sprt_tampon, tDebut, tArret)) ok = FALSE;
 		}
 		else ok = FALSE;
 	}

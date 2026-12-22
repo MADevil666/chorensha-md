@@ -4,8 +4,8 @@ Usage : python -I intro_md.py <wav source> <dossier res> <dossier src> <logo de 
 
 Son : le jingle fourni par l'utilisateur (logo SEGA d'Astal, Saturn, version japonaise ; WAV à la racine du
 projet). Silences coupés, mono, conversion de fréquence soignée (scipy.signal.resample_poly) vers ~32 kHz
-(voir TAUX_REEL), le maximum du pilote PCM de SGDK (une voie, 8 bits) ; normalisé, puis 8 bits avec un léger tramage (TPDF) pour que
-la fin en fondu ne grésille pas. Sortie : res/intro/sega.wav (8 bits non signé, 32 kHz), converti par rescomp.
+(voir TAUX_REEL), le maximum du pilote PCM de SGDK (une voie, 8 bits) ; normalisé, puis 8 bits, le bruit d'arrondi rejeté là où l'oreille
+est peu sensible (quantifie). Sortie : res/intro/sega.wav (8 bits non signé, 32 kHz), converti par rescomp.
 
 Logo : « SEGA » bleu sur fond noir, retracé d'après la référence fournie (maxresdefault.jpg, voir logo()) ;
 bords adoucis sur 4 niveaux (noir, deux bleus intermédiaires, bleu).
@@ -21,24 +21,26 @@ import sys
 import wave
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.ndimage import minimum_filter1d, uniform_filter1d
+from scipy.signal import firwin2, resample_poly
 
 TAUX = 32000                     # fréquence annoncée au pilote PCM de SGDK (SOUND_PCM_RATE_32000)
-# Fréquence réelle de ce pilote : 110 cycles Z80 par échantillon (3 579 545 / 110 = 32 541 Hz, ce que fait MAME),
-# plus ~3,3 cycles d'attente par lecture du Z80 dans la ROM sur une vraie console : ~31 600 Hz. Le son est donc
-# préparé à 31 600 Hz (bonne hauteur et bonne durée sur console) mais marqué 32 000 Hz pour que rescomp le
-# garde tel quel. Sous MAME, il passe ~3 % trop vite.
-TAUX_REEL = 31600
+# Fréquence réelle de ce pilote : 109 cycles Z80 par échantillon en moyenne (32 830 Hz mesurés sous MAME, la boucle de
+# l'intro n'arrêtant presque plus le Z80), plus ~3,3 cycles d'attente par lecture du Z80 dans la ROM sur une vraie
+# console : ~31 850 Hz (estimation). Le son est donc préparé à cette fréquence (bonne hauteur et bonne durée sur
+# console) mais marqué 32 000 Hz pour que rescomp le garde tel quel. Sous MAME, il passe ~3 % trop vite.
+TAUX_REEL = 31850
 
 # ------------------------------------------------------------------------------------------------ son
-SEUIL_DB, RAPPORT = -24.0, 3.0   # compression : au-dessus du seuil (niveau efficace sur 20 ms), pente 1/3
+SEUIL_DB, RAPPORT = -24.0, 2.2   # compression : au-dessus du seuil (niveau efficace sur 20 ms), pente 1/2,2
+POUSSEE = 5.0                    # dB ajoutés ensuite ; les crêtes qui dépassent sont baissées par le limiteur
 ATTAQUE, RELACHE = 0.005, 0.200  # s
 
 
 def compresse(y, taux):
     """Un échantillon seul passe par le DAC, l'équivalent d'une voie FM : sans traitement, le jingle sortait
     ~10 dB sous les musiques (5 voies FM + PSG). Compression douce (gain lissé, attaque 5 ms, relâche 200 ms),
-    puis normalisation et écrêtage doux (tanh) des rares crêtes restantes."""
+    puis limiteur à anticipation (gain baissé 3 ms avant la crête, en douceur) : pas d'écrêtage, donc pas de saturation."""
     y = y / np.abs(y).max()
     n = int(0.020 * taux)
     rms = np.sqrt(np.convolve(y * y, np.ones(n) / n, mode="same") + 1e-12)
@@ -52,9 +54,39 @@ def compresse(y, taux):
         v = c + (v - c) * k
         g[i] = v
     y = y * 10 ** (g / 20)
-    y = y / np.percentile(np.abs(y), 99.9) * 0.92
-    y = np.tanh(1.3 * y) / math.tanh(1.3)
-    return y * 0.985
+    y = y / np.abs(y).max() * 10 ** (POUSSEE / 20)
+    m = int(0.003 * taux)
+    g = minimum_filter1d(np.minimum(1.0, 0.97 / np.maximum(np.abs(y), 1e-9)), 2 * m + 1)
+    return y * uniform_filter1d(g, m)
+
+
+# sensibilité de l'oreille au souffle (dB par fréquence, courbe ITU-R 468)
+UIT_F = [31.5, 63, 100, 200, 400, 800, 1000, 2000, 3150, 4000, 5000, 6300, 7100, 8000, 9000, 10000, 12500, 14000, 16000]
+UIT_DB = [-29.9, -23.9, -19.8, -13.8, -7.8, -1.9, 0, 5.6, 9.0, 10.5, 11.7, 12.2, 12.0, 11.4, 10.1, 8.1, 0, -5.3, -11.7]
+DOSAGE = 0.5                     # part de cette courbe suivie par le bruit (0 : bruit égal partout)
+
+
+def quantifie(y, taux):
+    """8 bits. L'erreur d'arrondi est rejetée vers les fréquences que l'oreille entend mal (mise en forme du bruit : filtre
+    à phase minimale, inverse de la courbe ci-dessus) : bien moins de souffle qu'avec un bruit réparti partout."""
+    N = 4096
+    f = np.fft.rfftfreq(N, 1 / taux)
+    db = -DOSAGE * np.interp(np.log(np.maximum(f, 31.5)), np.log(UIT_F), np.maximum(UIT_DB, -12))
+    c = np.fft.irfft((db - db[1:].mean()) * math.log(10) / 20)       # cepstre -> phase minimale
+    c[1:N // 2] *= 2
+    c[N // 2 + 1:] = 0
+    h = np.fft.irfft(np.exp(np.fft.rfft(c)))[:24]
+    h = [float(v) for v in h[1:] / h[0]]
+    rng = np.random.default_rng(1)
+    tp = ((rng.random(len(y)) - rng.random(len(y))) * 0.5).tolist()
+    e, out = [0.0] * len(h), np.empty(len(y), np.int16)
+    for i, v in enumerate((y * 127).tolist()):
+        w = v + sum(a * b for a, b in zip(h, e))
+        q = min(127, max(-128, round(w + tp[i])))
+        e.insert(0, max(-2.0, min(2.0, q - w)))      # bornée : une crête coupée ne doit pas l'emballer
+        e.pop()
+        out[i] = q
+    return out
 
 
 def son(src, dst):
@@ -68,14 +100,15 @@ def son(src, dst):
     x = x[deb:fin]
     g = math.gcd(TAUX_REEL, fr)
     y = resample_poly(x, TAUX_REEL // g, fr // g, window=("kaiser", 8.0))
+    # la puce tient chaque échantillon jusqu'au suivant, ce qui creuse les aigus (-3,9 dB au bout) : compensé
+    f = np.linspace(0, 1, 65)
+    y = np.convolve(y, firwin2(63, f, 1 / np.sinc(f / 2)), mode="same")
     y = compresse(y, TAUX_REEL)
     # fondu de 5 ms aux deux bouts (pas de clic)
     k = int(0.005 * TAUX_REEL)
     y[:k] *= np.linspace(0, 1, k)
     y[-k:] *= np.linspace(1, 0, k)
-    rng = np.random.default_rng(1)
-    tp = (rng.random(len(y)) - rng.random(len(y))) * 0.5          # TPDF, ± 1/2 pas
-    q = np.clip(np.round(y * 127 + tp), -128, 127).astype(np.int16)
+    q = quantifie(y, TAUX_REEL)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     import io
     tampon = io.BytesIO()

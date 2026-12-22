@@ -64,6 +64,7 @@ void crs_tampons_vides(void);
 /* effets : 0 = d'origine, 1 = allégés, 2 = minimum (crs_filtre, crs_talons.s) ; puissance : niveau de tir de départ */
 /* minimum : aussi un tir ennemi sur trois et une explosion de boss sur trois en moins (crs_moins, crs.c) */
 enum { CRS_EFFETS_ORIGINE, CRS_EFFETS_LEGERS, CRS_EFFETS_MINIMUM, CRS_EFFETS_AUTO, CRS_EFFETS_NB };
+void crs_spr_pal_vraie(u16 pal);         /* crs_spr.c : palette X68000 affichée avec ses vraies couleurs (PAL3) ; 16 : aucune */
 extern u16 crs_adapt, crs_adapt_leger;   /* AUTO : effets complets, allégés à leur naissance quand l'écran est chargé */
 typedef struct {
 	u16 muteki;             /* MUTEKI (cfg_muteki) : invincibilité */

@@ -100,9 +100,12 @@ class Converter:
             self.psgw(0x90 | (c << 5) | 0x0F)
 
     # ---- YM2612
+    def hauteur(self, opm_ch):
+        return opm_freq(self.r[0x28 + opm_ch], self.r[0x30 + opm_ch])
+
     def fm_freq(self, opm_ch):
         n = self.fm[opm_ch]
-        block, fnum = opn_fnum(opm_freq(self.r[0x28 + opm_ch], self.r[0x30 + opm_ch]))
+        block, fnum = opn_fnum(self.hauteur(opm_ch))
         self.fmw(n // 3, 0xA4 + n % 3, (block << 3) | (fnum >> 8))
         self.fmw(n // 3, 0xA0 + n % 3, fnum & 0xFF)
 
@@ -263,6 +266,27 @@ class Enveloppe:
             self.phase = "off"
 
 
+DT2 = [1.0, 2 ** (600 / 1200), 2 ** (781 / 1200), 2 ** (950 / 1200)]    # rapports de hauteur du réglage DT2 de l'OPM
+
+
+def sans_dt2(ratios, porteuses):
+    """multiples du YM2612 (0 : 1/2, 1 à 15) les plus proches des rapports de hauteur voulus, et facteur k à appliquer
+    à la hauteur de la voie : ratios[i] ~ k * multiple[i] (les porteuses comptent double)"""
+    val = [0.5] + list(range(1, 16))
+    meilleur = None
+    for r0 in ratios:
+        for v0 in val:
+            k = r0 / v0
+            if not 0.2 <= k <= 2.5:
+                continue
+            m = [min(range(16), key=lambda i: abs(math.log(val[i] * k / x))) for x in ratios]
+            e = sum((2 if i in porteuses else 1) * abs(math.log2(val[m[i]] * k / x)) for i, x in enumerate(ratios))
+            e += 0.01 * abs(math.log2(k))                 # à égalité, la hauteur la moins changée
+            if meilleur is None or e < meilleur[0] - 1e-9:
+                meilleur = (e, k, m)
+    return meilleur[1], meilleur[2]
+
+
 class DynConverter(Converter):
     """--dyn : voies attribuées note par note. À chaque début de note, une voie OPM prend une voie FM libre
     (relâchement fini), par ordre d'importance ; sinon une voie carrée du PSG si elle est mélodique ; sinon elle
@@ -271,8 +295,14 @@ class DynConverter(Converter):
     la porteuse la plus forte (attaque, déclin, maintien, relâchement), recalculée à chaque 1/60 s."""
     NFM, NPSG = 5, 3
 
-    def __init__(self, imp, melo, maison_fm, maison_psg, events):
+    def __init__(self, imp, melo, maison_fm, maison_psg, events, dt2=False, bruit=None):
         super().__init__([], [])
+        # dt2 : DT2 (absent du YM2612) imité par d'autres multiples et une autre hauteur de voie (sans_dt2)
+        # bruit (débit 0 à 2, dB) : notes de la voie 8 dont le LFO est en forme de bruit (hauteur tirée au hasard des
+        # milliers de fois par seconde : souffle de caisse claire, impossible sur le YM2612) doublées par le bruit du PSG
+        self.dt2, self.bruit_lfo, self.bruit_plus = dt2, bruit, 0.0
+        self.k_voie, self.k_memo = {}, {}
+        self.reserve = False                                    # voie FM 3 en mode spécial (SpeConverter)
         self.imp, self.melo = imp, melo
         # affectation habituelle (voies_auto) : voie OPM -> voie FM / PSG, et l'inverse
         self.maison_fm = {c: k for k, c in enumerate(maison_fm)}
@@ -309,7 +339,7 @@ class DynConverter(Converter):
         self.bruit_env, self.bruit_vol = Enveloppe(), 15
         self.ou = {}                                            # voie OPM -> ("fm", n) | ("psg", n) pendant la note
         self.prochaine = 0
-        self.stats = {c: {"fm": 0, "psg": 0, "perdu": 0} for c in range(8)}
+        self.stats = {c: {"fm": 0, "psg": 0, "perdu": 0, "spe": 0} for c in range(8)}
         self.debut_note = {}
 
     # ---- outils
@@ -322,20 +352,39 @@ class DynConverter(Converter):
         rr = self.r[0xE0 + s * 8 + c] & 15
         return int(min(duree_96db(4 * rr + 2 if rr else 0), 0.5) * VGM_RATE)
 
+    def multiples(self, c):
+        """registres DT1/MUL de la voie OPM c pour le YM2612 ; retient le facteur de hauteur de la voie"""
+        v = [self.r[0x40 + s * 8 + c] for s in range(4)]
+        d = [self.r[0xC0 + s * 8 + c] >> 6 for s in range(4)]
+        if not self.dt2 or not any(d):
+            self.k_voie[c] = 1.0
+            return v
+        cle = (tuple(x & 15 for x in v), tuple(d), self.r[0x20 + c] & 7)
+        if cle not in self.k_memo:
+            self.k_memo[cle] = sans_dt2([((x & 15) or 0.5) * DT2[y] for x, y in zip(v, d)], CARRIERS[cle[2]])
+        k, m = self.k_memo[cle]
+        self.k_voie[c] = k
+        return [(x & 0x70) | y for x, y in zip(v, m)]
+
+    def hauteur(self, c):
+        return Converter.hauteur(self, c) * self.k_voie.get(c, 1.0)
+
     def charge_instrument(self, n, c):
         self.fm[c] = n
         p = n // 3
         self.fmw(p, 0xB0 + n % 3, self.r[0x20 + c] & 0x3F)
         self.fm_pan(c)
-        for grp in (0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0):
+        for slot, v in enumerate(self.multiples(c)):
+            self.fmw(p, 0x30 + slot * 4 + n % 3, v)
+        for grp in (0x60, 0x80, 0xA0, 0xC0, 0xE0):
             for slot in range(4):
                 v = self.r[grp + slot * 8 + c]
                 self.fmw(p, OP_BASE[grp] + slot * 4 + n % 3, v & 0x1F if grp == 0xC0 else v)
         self.fm_freq(c)
 
-    def psg_att(self, c, env):
+    def psg_att(self, c, env, plus=0.0):
         tl = self.r[0x60 + self.porteuse(c) * 8 + c] & 0x7F
-        return max(0, min(15, round((tl * 0.75 + env.db) / 2)))
+        return max(0, min(15, round((tl * 0.75 + env.db + plus) / 2)))
 
     # ---- enveloppes du PSG à chaque 1/60 s
     def trames(self, t):
@@ -352,7 +401,7 @@ class DynConverter(Converter):
                     self.psgw(0x90 | (n << 5) | v)
             if self.bruit_env.phase != "off":
                 self.bruit_env.avance(TRAME / VGM_RATE)
-                v = self.psg_att(7, self.bruit_env) if self.bruit_env.phase != "off" else 15
+                v = self.psg_att(7, self.bruit_env, self.bruit_plus) if self.bruit_env.phase != "off" else 15
                 if v != self.bruit_vol:
                     self.bruit_vol = v
                     self.psgw(0xF0 | v)
@@ -383,6 +432,7 @@ class DynConverter(Converter):
         if self.noise_mode(c):
             nfrq = self.r[0x0F] & 31
             self.psgw(0xE0 | 0x04 | (0 if nfrq > 20 else (1 if nfrq > 10 else 2)))
+            self.bruit_plus = 0.0
             self.bruit_env.regle(self.r, c, self.porteuse(c))
             self.bruit_env.cle(True)
             self.bruit_vol = self.psg_att(c, self.bruit_env)
@@ -393,7 +443,7 @@ class DynConverter(Converter):
         # 1. sa voie FM habituelle, ou une voie FM dont la voie habituelle se tait pendant toute la note
         n = self.maison_fm.get(c)
         if n is None:
-            libres = [k for k in range(self.NFM) if not self.fm_cle[k] and t >= self.fm_libre[k]
+            libres = [k for k in range(self.NFM) if not (self.reserve and k == 2) and not self.fm_cle[k] and t >= self.fm_libre[k]
                       and self.silencieuse(self.hote_fm[k], t, e + self.rel[c])]
             if libres:
                 n = min(libres, key=lambda k: self.fm_prop[k] != c)
@@ -428,6 +478,14 @@ class DynConverter(Converter):
                 del self.fm[old]
             self.fm_prop[n] = c
             self.charge_instrument(n, c)
+        if self.bruit_lfo and c == 7 and self.r[0x1B] & 3 == 3 and self.r[0x38 + c] >> 4 & 7 >= 6:
+            self.psgw(0xE4 | self.bruit_lfo[0])
+            self.bruit_plus = self.bruit_lfo[1]
+            self.bruit_env.regle(self.r, c, self.porteuse(c))
+            self.bruit_env.cle(True)
+            self.bruit_env.avance(0)
+            self.bruit_vol = self.psg_att(c, self.bruit_env, self.bruit_plus)
+            self.psgw(0xF0 | self.bruit_vol)
         self.fm_cle[n] = True
         self.fmw(0, 0x28, (slots << 4) | (n % 3 + (4 if n >= 3 else 0)))
         self.ou[c] = ("fm", n)
@@ -441,6 +499,8 @@ class DynConverter(Converter):
             self.fmw(0, 0x28, n % 3 + (4 if n >= 3 else 0))
             self.fm_cle[n] = False
             self.fm_libre[n] = self.t + self.relache_fm(c)
+            if c == 7 and self.bruit_lfo:
+                self.bruit_env.cle(False)
         elif kind == "psg" and self.psg_prop[n] == c:
             self.psg_env[n].cle(False)
         elif kind == "bruit":
@@ -491,10 +551,122 @@ class DynConverter(Converter):
             slot, grp = (reg >> 3) & 3, reg & 0xE0
             if on_fm:
                 n = self.fm[ch]
+                if self.dt2 and grp in (0x40, 0xC0):
+                    k = self.k_voie.get(ch, 1.0)
+                    for s, v in enumerate(self.multiples(ch)):
+                        self.fmw(n // 3, 0x30 + s * 4 + n % 3, v)
+                    if self.k_voie[ch] != k:
+                        self.fm_freq(ch)
+                    if grp == 0x40:
+                        return
                 self.fmw(n // 3, OP_BASE[grp] + slot * 4 + n % 3, val & 0x1F if grp == 0xC0 else val)
 
     def fin(self, total):
         self.trames(total)
+
+
+class SpeConverter(DynConverter):
+    """--plan : comme --dyn, avec une répartition par passage et le mode spécial de la voie FM 3 du YM2612 (une
+    hauteur par opérateur) : elle joue alors deux voix de l'OPM, réduites à deux opérateurs chacune (« duo »).
+    plan : liste de (début en secondes, voies OPM des voies FM 1 à 5, voies OPM du PSG, forme de la voie FM 3 : ""
+    ou "duo", la 3e entrée des voies FM étant alors la liste de ces deux voix)."""
+    # opérateurs (ordre des registres : 0 = op1, 1 = op3, 2 = op2, 3 = op4) : (modulateur, porteuse) par voix
+    OPS = {"duo": ((0, 2), (1, 3))}
+    HAUTEUR = {0: (0xAD, 0xA9), 1: (0xAC, 0xA8), 2: (0xAE, 0xAA), 3: (0xA6, 0xA2)}
+    CLE = {0: 0x10, 1: 0x40, 2: 0x20, 3: 0x80}
+    # instrument OPM (FB et CON) -> (FB, multiple, TL, opérateur dont l'enveloppe est reprise) du modulateur le plus
+    # proche, pour la 1re puis la 2e voix (sans FB possible) ; la porteuse est celle de l'instrument. Cherché sur les
+    # rendus MAME (écart moyen : 1 dB pour 12 et 38, 2 dB pour 3A). Autre instrument : son opérateur 1, tel quel
+    DEUX_OP = {0x3A: ((0, 0, 15, 0), (0, 0, 15, 0)), 0x12: ((6, 1, 22, 0), (0, 1, 24, 2)),
+               0x38: ((7, 4, 24, 2), (0, 4, 26, 0))}
+
+    def __init__(self, plan, imp, melo, events, dt2=False, bruit=None):
+        self.plan = [(round(t * VGM_RATE), fm, psg, forme) for t, fm, psg, forme in plan]
+        self.spe, self.spe_cle, self.spe_ops = {}, 0, {}
+        super().__init__(imp, melo, [], [], events, dt2, bruit)
+
+    def passage(self):
+        _, fm, psg, forme = self.plan.pop(0)
+        for c in list(self.ou):
+            self.note_off(c)
+        n = 2
+        self.fmw(0, 0x28, n)
+        self.spe_cle, self.spe_ops = 0, {}
+        self.spe = {c: o for c, o in zip(fm[2], self.OPS[forme])} if forme else {}
+        self.fmw(0, 0x27, 0x40 if forme else 0)
+        self.fm = {c: k for c, k in self.fm.items() if k != n}
+        self.fm_prop[n] = None
+        if forme:
+            self.fmw(0, 0xB0 + n, 4)
+            self.fmw(0, 0xB4 + n, 0xC0)
+            for op in range(4):
+                self.fmw(0, 0x40 + op * 4 + n, 127)
+        self.maison_fm = {c: k for k, c in enumerate(fm) if not (forme and k == n)}
+        self.maison_psg = {c: k for k, c in enumerate(psg)}
+        self.hote_fm = [None if forme and k == n else c for k, c in enumerate(fm)]
+        self.hote_psg = list(psg) + [None] * (self.NPSG - len(psg))
+        self.reserve = forme != ""
+
+    def spe_hauteur(self, c):
+        block, fnum = opn_fnum(self.hauteur(c))
+        for op in self.spe[c]:
+            hi, lo = self.HAUTEUR[op]
+            self.fmw(0, hi, (block << 3) | (fnum >> 8))
+            self.fmw(0, lo, fnum & 0xFF)
+
+    def spe_regle(self, c):
+        """registres des opérateurs de la voix c, s'ils ont changé"""
+        s = self.porteuse(c)
+        reg = lambda g, x: self.r[g + x * 8 + c]
+        mod, port = self.spe[c]
+        con = self.r[0x20 + c] & 0x3F
+        fb, mul, tl, e = self.DEUX_OP.get(con, ((con >> 3, reg(0x40, 0), reg(0x60, 0), 0),) * 2)[mod]
+        if mod == 0 and self.spe_ops.get("fb") != fb:
+            self.spe_ops["fb"] = fb
+            self.fmw(0, 0xB2, fb << 3 | 4)
+        val = [(port, (reg(0x40, s), reg(0x60, s), reg(0x80, s), reg(0xA0, s), reg(0xC0, s) & 0x1F, reg(0xE0, s))),
+               (mod, (mul, tl, reg(0x80, e), reg(0xA0, e), reg(0xC0, e) & 0x1F, reg(0xE0, e)))]
+        for op, v in val:
+            if self.spe_ops.get(op) != v:
+                self.spe_ops[op] = v
+                for g, x in zip((0x30, 0x40, 0x50, 0x60, 0x70, 0x80), v):
+                    self.fmw(0, g + op * 4 + 2, x)
+
+    def note_on(self, c, slots):
+        if c not in self.spe:
+            return super().note_on(c, slots)
+        # voix sur un ou deux opérateurs, sauf si une voie FM entière se tait pendant toute la note
+        e = self.fin_note(c, self.t) + self.rel[c]
+        if any(not self.fm_cle[k] and self.t >= self.fm_libre[k] and self.silencieuse(self.hote_fm[k], self.t, e)
+               for k in range(self.NFM) if k != 2):
+            return super().note_on(c, slots)
+        self.spe_regle(c)
+        self.spe_hauteur(c)
+        m = sum(self.CLE[op] for op in self.spe[c])
+        self.spe_cle |= m
+        self.fmw(0, 0x28, self.spe_cle | 2)
+        self.ou[c] = ("spe", 2)
+
+    def note_off(self, c):
+        if self.ou.get(c, ("",))[0] != "spe":
+            return super().note_off(c)
+        self.spe_cle &= ~sum(self.CLE[op] for op in self.spe[c])
+        self.fmw(0, 0x28, self.spe_cle | 2)
+        self.compte_fin(c)
+        del self.ou[c]
+
+    def write(self, t, reg, val):
+        while self.plan and t >= self.plan[0][0]:
+            self.trames(self.plan[0][0])
+            self.t = self.plan[0][0]
+            self.passage()
+        super().write(t, reg, val)
+        c = reg & 7
+        if reg >= 0x28 and self.ou.get(c, ("",))[0] == "spe":
+            if reg < 0x38:
+                self.spe_hauteur(c)
+            elif reg >= 0x40:
+                self.spe_regle(c)
 
 
 def wait(buf, n):
@@ -603,13 +775,27 @@ def voies_auto(events):
 def main(argv):
     src, dst = argv[0], argv[1]
     fm, psg = [0, 1, 2, 3, 4], [5, 6, 7]
-    auto = dyn = choisi = False
+    auto = dyn = choisi = dt2 = False
+    bruit = plan = None
     i = 2
     while i < len(argv):
         if argv[i] == "--auto":
             auto = True; i += 1
         elif argv[i] == "--dyn":
             dyn = True; i += 1
+        elif argv[i] == "--dt2":                             # DT2 imité (DynConverter)
+            dt2 = True; i += 1
+        elif argv[i] == "--bruit":                           # débit,dB : LFO en bruit doublé par le bruit du PSG
+            bruit = (int(argv[i + 1].split(",")[0]), float(argv[i + 1].split(",")[1])); i += 2
+        elif argv[i] == "--plan":                            # répartition par passage (SpeConverter), voies de 1 à 8 :
+            # début:fm,fm,fm,fm,fm:psg,psg,psg[:forme] / ... ; avec une forme, 3e voie FM = voix jointes par des +
+            plan = []
+            for x in argv[i + 1].split("/"):
+                t, f, q, *forme = x.split(":")
+                f = [[int(z) - 1 for z in y.split("+")] for y in f.split(",")]
+                plan.append((float(t), [y if forme and k == 2 else y[0] for k, y in enumerate(f)],
+                             [int(y) - 1 for y in q.split(",") if y], forme[0] if forme else ""))
+            i += 2
         elif argv[i] == "--fm":
             fm = [int(x) - 1 for x in argv[i + 1].split(",") if x]; i += 2; choisi = True
         elif argv[i] == "--psg":
@@ -621,7 +807,8 @@ def main(argv):
         imp, melo = importance(events)
         if not choisi:
             fm, psg = voies_auto(events)
-        cv = DynConverter(imp, melo, fm, psg, events)
+        cv = SpeConverter(plan, imp, melo, events, dt2, bruit) if plan else \
+            DynConverter(imp, melo, fm, psg, events, dt2, bruit)
         cv.init()
         for t, reg, val in events:
             cv.write(t, reg, val)
@@ -634,6 +821,7 @@ def main(argv):
             tot = sum(s.values())
             if tot:
                 print(f"  voie {c + 1} : FM {100 * s['fm'] / tot:5.1f}  PSG {100 * s['psg'] / tot:5.1f}  perdu {100 * s['perdu'] / tot:5.1f}"
+                      + (f"  voie 3 partagée {100 * s['spe'] / tot:5.1f}" if s["spe"] else "") +
                       f"   (importance {imp[c]:.0f}{', mélodique' if melo[c] else ''})")
         return
     if auto:

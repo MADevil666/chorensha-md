@@ -3,16 +3,19 @@
 Une image = un ou plusieurs objets XSP demandés ensemble par le jeu, à la même position relative (composants :
 numéro, miroir de l'objet, décalage par rapport au premier). Recomposée à partir des pièces 16x16 des tables
 d'origine (XSP_DAT : toutes les pièces, y compris celles retirées des sprites par paires_frm.py), dans l'ordre des
-demandes (le premier objet devant, la première pièce devant), avec la palette normale de l'objet ; couleurs
-converties comme les sprites (crs_spr_conv / crs_spr_ligne_de de src/crs/crs_spr_pal.h). Un jeu = images dont les
+demandes (le premier objet devant, la première pièce devant). Les pixels gardent leur numéro de couleur d'origine :
+le boss a sa propre ligne de palette, PAL3, libérée par le décor (decor_fusion_md.py), avec les 15 couleurs de sa
+palette X68000 et celles de ses éclairs (palettes 15 : touché, 14 : presque détruit, 10). Un jeu = images dont les
 tuiles sont chargées ensemble en VRAM (tuiles identiques fusionnées, tuiles vides = 0).
 
-  plan_boss_md.py xsp_ref.bin xsp_frm.bin xsp_pcg.bin crs_spr_pal.h sortie.h
+  plan_boss_md.py xsp_ref.bin xsp_frm.bin xsp_pcg.bin palettes_sprites.pal sortie.h
 """
-import itertools
-import re
+import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from x68gfx import load_pal  # noqa: E402
 
 H, V = 0x4000, 0x8000
 COMMUN = "commun"       # en tête d'un jeu : toutes ses images dans le même cadre (un objet qui se transforme)
@@ -34,12 +37,16 @@ JEUX = (
     # l'objet et son miroir, la première sur le plan, l'autre en sprites), dans un même jeu (pas de rechargement)
     tuple((7, ((n, 0, 0, 0),)) for n in range(2859, 2865)) + ((7, ((2865, 0, 0, 0),)), (7, ((2867, 0, 0, 0),))),
     # boss du stage 6 : deux moitiés (l'objet et son miroir).
-    # Forme 1 (2897), puis abîmée : moitié gauche 2901 avec la droite 2897, puis 2901 seule ; même cadre.
-    (COMMUN, (3, ((2897, 0, 0, 0), (2897, H, 0, 0))), (3, ((2901, 0, 0, 0), (2897, H, 0, 0))), (3, ((2901, 0, 0, 0),))),
-    # Forme 2 fermée (2899 et 2903 16 lignes plus haut) et ouverte (2898) ; quand les ailes 2903 glissent (arrivée,
-    # ouverture avec 2900) : le corps seul (2899 ou 2900) sur le plan, les ailes en sprites (devant le corps au
-    # lieu de derrière : environ 2 % des pixels) ; images complètes d'abord ; même cadre.
-    (COMMUN, (3, ((2899, 0, 0, 0), (2899, H, 0, 0), (2903, 0, 0, -16), (2903, H, 0, -16))), (3, ((2898, 0, 0, 0), (2898, H, 0, 0))),
+    # Forme 1 (2897), puis abîmée : moitié gauche 2901 avec la droite 2897, puis (explosion, avant la
+    # forme 2 : 160 étapes) les deux moitiés 2901, toujours à la même position ; même cadre.
+    (COMMUN, (3, ((2897, 0, 0, 0), (2897, H, 0, 0))), (3, ((2901, 0, 0, 0), (2897, H, 0, 0))),
+     (3, ((2901, 0, 0, 0), (2901, H, 0, 0))), (3, ((2901, 0, 0, 0),))),
+    # Forme 2 fermée (2899 et 2903 16 lignes plus haut) et ouverte (2898, avec les deux tourelles 2904 sorties à 16
+    # points de chaque côté : en sprites, elles dépassaient avec les tirs la limite de sprites par ligne à chaque
+    # salve) ; quand les ailes 2903 et les tourelles glissent (15 images) : le corps seul (2899, 2900 ou 2898) sur le
+    # plan, le reste en sprites ; images complètes d'abord ; même cadre.
+    (COMMUN, (3, ((2899, 0, 0, 0), (2899, H, 0, 0), (2903, 0, 0, -16), (2903, H, 0, -16))),
+     (3, ((2898, 0, 0, 0), (2898, H, 0, 0), (2904, 0, -16, 0), (2904, H, 16, 0))), (3, ((2898, 0, 0, 0), (2898, H, 0, 0))),
      (3, ((2899, 0, 0, 0), (2899, H, 0, 0))), (3, ((2900, 0, 0, 0), (2900, H, 0, 0)))),
     # Forme 3 : le cœur 2902.
     ((3, ((2902, 0, 0, 0),)),),
@@ -54,18 +61,22 @@ JEUX = (
                              for d in ((2941, H, 0, 0), (2951, H, 0, 0), None)), key=lambda t: -len(t))),)
 
 
-def lit_pal(chemin):
-    t = open(chemin, encoding="utf-8").read()
-    ligne_de = [int(v) for v in re.search(r"crs_spr_ligne_de\[16\] = \{([^}]*)\}", t).group(1).split(",")]
-    bloc = t[t.index("crs_spr_conv[16][256]"):]
-    conv = [[int(v, 0) for v in re.findall(r"0x[0-9A-Fa-f]+|\d+", m)] for m in re.findall(r"\{([^{}]*)\}", bloc)[:16]]
-    return ligne_de, conv
+NIVEAUX = (0, 52, 87, 116, 144, 172, 206, 255)
+DEVANT = (2903, 2904)       # objets de priorité XSP supérieure à celle de leur boss : dessinés devant lui
+
+ECLAIRS = (15, 14, 10)      # palettes X68000 des éclairs, dans l'ordre des couleurs du jeu (crs_plan.c)
+
+
+def couleurs_md(pal, p):
+    """les 16 couleurs de la palette X68000 p, aux niveaux Mega Drive les plus proches"""
+    n = lambda v: min(range(8), key=lambda k: abs(NIVEAUX[k] - v))
+    return [0] + [(n(b) << 9) | (n(g) << 5) | (n(r) << 1) for (r, g, b) in pal[p * 16 + 1:p * 16 + 16]]
 
 
 def pieces_de(composants, ref, frm, pal_normale):
     """pièces (x, y, motif, palette, miroirs : bit 0 = H, bit 1 = V), dans l'ordre d'affichage (devant d'abord)"""
     out = []
-    for (num, mir, ox, oy) in composants:
+    for (num, mir, ox, oy) in sorted(composants, key=lambda c: c[0] not in DEVANT):
         n, prem = struct.unpack(">HxxI", ref[num * 8:num * 8 + 8])
         mh, mv = (mir >> 14) & 1, (mir >> 15) & 1
         x = y = 0
@@ -83,7 +94,7 @@ def cadre_de(pieces):
             max(p[0] for p in pieces), max(p[1] for p in pieces))
 
 
-def image(pieces, pcg, ligne_de, conv, tuiles, index, cadre=None):
+def image(pieces, pcg, tuiles, index, cadre=None):
     """cadre (minx8, miny8, max x, max y) imposé : images d'un même objet qui se transforme, toutes au même
     endroit du plan (crs_plan.c les change alors sans étape intermédiaire)"""
     minx8, miny8, maxx, maxy = cadre or cadre_de(pieces)
@@ -104,9 +115,9 @@ def image(pieces, pcg, ligne_de, conv, tuiles, index, cadre=None):
                 c = b & 15 if u & 1 else b >> 4
                 if not c:
                     continue
-                px[Y][X] = conv[pal][c * 17] & 15
+                px[Y][X] = c
                 if ligne[Y >> 3][X >> 3] is None:
-                    ligne[Y >> 3][X >> 3] = ligne_de[pal]
+                    ligne[Y >> 3][X >> 3] = 3
     carte = []
     for ty in range(rows):
         for tx in range(cols):
@@ -129,7 +140,7 @@ def image(pieces, pcg, ligne_de, conv, tuiles, index, cadre=None):
 
 def main():
     ref, frm, pcg = (open(f, "rb").read() for f in sys.argv[1:4])
-    ligne_de, conv = lit_pal(sys.argv[4])
+    palettes = [tuple(c) for c in load_pal(sys.argv[4])]
     h = ["/* Généré par tools/plan_boss_md.py : ne pas modifier. Images de boss pour le plan A (crs_plan.c). */",
          "/* carte : palette (bits 13-14) | miroirs (bits 11-12) | numéro de tuile du jeu à partir de 1 (vide : la dernière) ;",
          "   composants : numéro, miroir (attributs & $C000), dx, dy par rapport au premier */"]
@@ -144,7 +155,7 @@ def main():
             cadre = (min(c[0] for c in cs), min(c[1] for c in cs), max(c[2] for c in cs), max(c[3] for c in cs))
         for (pal, comps) in imgs:
             nom = "_".join(str(c[0]) for c in comps[:1]) + f"_{len(images)}"
-            minx8, miny8, cols, rows, carte = image(pieces_de(comps, ref, frm, pal), pcg, ligne_de, conv, tuiles, index, cadre)
+            minx8, miny8, cols, rows, carte = image(pieces_de(comps, ref, frm, pal), pcg, tuiles, index, cadre)
             h.append(f"static const u16 plan_c{nom}[{len(carte)}] = {{")
             for i in range(0, len(carte), cols):
                 cartes.append(len(h))
@@ -161,7 +172,13 @@ def main():
         for t in tuiles:
             h.append("\t" + ", ".join(f"0x{v:08X}" for v in t) + ",")
         h.append("};")
-        jeux.append(f"\t{{ {len(tuiles)}, plan_t{j} }},")
+        pal = imgs[0][0]
+        assert all(p == pal for (p, _) in imgs), "une seule palette par jeu"
+        h.append(f"static const u16 plan_p{j}[{1 + len(ECLAIRS)}][16] = {{")
+        for p in (pal,) + ECLAIRS:
+            h.append("\t{ " + ", ".join(f"0x{v:03X}" for v in couleurs_md(palettes, p)) + " },")
+        h.append("};")
+        jeux.append(f"\t{{ {len(tuiles)}, plan_t{j}, {pal}, plan_p{j} }},")
         print(f"plan_boss_md : jeu {j} : {len(tuiles)} tuiles différentes")
     h.append("static const PlanJeu plan_jeux[] = {")
     h += jeux

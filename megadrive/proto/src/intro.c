@@ -3,7 +3,9 @@
 	référence fournie, maxresdefault.jpg), avec le jingle du logo d'Astal (Saturn, version japonaise) fourni par
 	l'utilisateur. Données : tools/intro_md.py (intro_md.h, son res/intro/sega.wav).
 	- Son : pilote PCM de SGDK (une voie 8 bits à ~32 kHz ; fréquence réelle : voir tools/intro_md.py, TAUX_REEL),
-	  chargé le temps de l'intro ; le pilote XGM2 du jeu est rechargé ensuite.
+	  chargé le temps de l'intro ; le pilote XGM2 du jeu est rechargé ensuite. Tout arrêt du Z80 fige le son : la
+	  boucle n'utilise ni SYS_doVBlankProcess ni la DMA (3 arrêts de 46 us par image, soit un grésillement à
+	  180 Hz) ; palette et sprites écrits par le processeur, manette lue à la main (passer).
 	- Image : plans 64 x 32 le temps de l'intro (le jeu utilise 32 x 64, remis par main). Plan B : le logo,
 	  priorité basse. Plan A : cache noir opaque en priorité haute, percé à la forme des lettres. Le reflet (sprites
 	  de priorité basse) passe entre les deux : on ne le voit qu'à travers les lettres. Étincelles devant tout.
@@ -75,6 +77,28 @@ u16 crs_sans_intro __attribute__((used));
 extern u16 crs_sans_titre;
 static bool outil(void) { return crs_sans_intro || crs_sans_titre; }
 
+/* Start, A, B ou C appuyés, manette du port 1 : lecture directe, Z80 arrêté quelques microsecondes seulement (l'accès aux
+   ports pendant qu'il lit la ROM peut le planter sur certaines consoles) */
+static u16 passer(void)
+{
+	if (JOY_getPortType(PORT_1) != PORT_TYPE_PAD)          /* autre appareil : protocole de SGDK */
+	{
+		JOY_update();
+		return JOY_readJoypad(JOY_1) & (BUTTON_START | BUTTON_A | BUTTON_B | BUTTON_C);
+	}
+	vu8 *port = (vu8 *)0xA10003;
+	SYS_disableInts();
+	Z80_requestBus(TRUE);
+	u8 h = *port;                                          /* TH = 1 au repos : C, B */
+	*port = 0x00;
+	asm volatile ("nop\n\tnop\n\tnop\n\tnop");
+	u8 b = *port;                                          /* TH = 0 : Start, A */
+	*port = 0x40;
+	Z80_releaseBus();
+	SYS_enableInts();
+	return ((~h & 0x30) << 2) | (~b & 0x30);
+}
+
 void intro_sega(void)
 {
 	for (u16 k = 0; k < 3; k++) SYS_doVBlankProcess();         /* laisse aux outils le temps d'écrire */
@@ -109,15 +133,16 @@ void intro_sega(void)
 	SYS_doVBlankProcess();
 
 	SND_PCM_startPlay(snd_sega, sizeof(snd_sega), SOUND_PCM_RATE_32000, SOUND_PAN_CENTER, FALSE);
-	u16 ancien = JOY_readJoypad(JOY_1);
+	u16 ancien = 0xFFFF;                             /* touche déjà enfoncée au démarrage : à relâcher d'abord */
 	u16 fin = INTRO_IMAGES + NOIR_FIN;
 	u16 pal[16], pal3[16];
 	u16 sortie = 0;                                  /* passer : images restantes du fondu rapide (16) */
 	const u16 blanc = couleur(7, 7, 7);
 	for (u16 f = 0; f < fin; f++)
 	{
-		u16 j = JOY_readJoypad(JOY_1);
-		if (!sortie && f < INTRO_IMAGES && ((j & ~ancien) & (BUTTON_START | BUTTON_A | BUTTON_B | BUTTON_C)))
+		u16 j = ancien;
+		if (!(f & 3)) j = passer();
+		if (!sortie && f < INTRO_IMAGES && (j & ~ancien))
 		{
 			SND_PCM_stopPlay();
 			sortie = 17;
@@ -146,8 +171,6 @@ void intro_sega(void)
 		}
 		pal3[1] = sombre(blanc, lum);
 		pal3[2] = sombre(couleur(5, 6, 7), lum);
-		PAL_setColors(0, pal, 16, DMA_QUEUE);
-		PAL_setColors(48, pal3, 16, DMA_QUEUE);
 
 		/* reflet : 2 colonnes de sprites 32 x 24 sur la hauteur de la zone, de la gauche du logo à sa droite,
 		   derrière le cache (priorité basse) */
@@ -169,8 +192,10 @@ void intro_sega(void)
 			VDP_setSpriteFull(N_REFLET, etincelles[e][1] - 8, etincelles[e][2] - 8, SPRITE_SIZE(2, 2),
 				TILE_ATTR_FULL(PAL3, TRUE, FALSE, FALSE, T_ETINC + taille * 4), 0);
 		}
-		VDP_updateSprites(N_SPR, DMA_QUEUE);
-		SYS_doVBlankProcess();
+		VDP_waitVSync();
+		VDP_updateSprites(N_SPR, CPU);
+		PAL_setColors(0, pal, 16, CPU);
+		PAL_setColors(48, pal3, 16, CPU);
 	}
 	/* retour à l'état attendu par la suite de main : écran coupé, noir, sans sprites */
 	SND_PCM_stopPlay();

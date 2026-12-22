@@ -19,6 +19,9 @@ void decor_bonus(void);                       /* décompte de fin de stage : le 
 u16  decor_tuiles(void);
 void decor_sh(bool permis);                    /* shadow/highlight permis (en jeu seulement) */
 void decor_vbl(void);                          /* au retour de trame : registre du mode shadow/highlight */
+bool decor_ligne_libre(void);                  /* boss sur le plan A : le décor tient sur PAL2, PAL3 est au boss */
+u16 *crs_plan_tampon(bool vide);                /* crs_plan.c : copie du plan A, 64 x 32 mots, tant que le boss n'y est pas */
+extern u16 decor_octets;                       /* tuiles envoyées par DMA à cette image (budget de crs_spr.c) */
 extern volatile u16 decor_sans_sh;                      /* 1 : jamais de shadow/highlight */
 
 #endif

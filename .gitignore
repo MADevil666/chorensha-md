@@ -50,6 +50,7 @@
 /megadrive/proto/src/sons_table.h
 /megadrive/proto/src/decor_pal.h
 /megadrive/proto/src/decor_fin_pal.h
+/megadrive/proto/src/decor_fusion.h
 /megadrive/proto/src/demo_morts.h
 /megadrive/proto/src/crs/plan_boss.h
 /megadrive/proto/src/crs/crs_carte.h
