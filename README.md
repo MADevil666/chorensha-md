@@ -8,6 +8,9 @@ Unofficial Mega Drive / Genesis port of **Cho Ren Sha 68k** (超連射68k), a ve
 The ROM is available in the repository's *Releases*. It has been tested on real hardware (Wondermega RG-M1 +
 Mega EverDrive Pro) and in MAME.
 
+**[Illustrated guide](https://claude.ai/artifact/JNAJnnv1zDwtCkUMQ2fYZS)**: history of the game, how to play, secret code, options and every optimisation
+(also [in French](https://claude.ai/artifact/GEbNYCTMBeBcmxTze38ueL)).
+
 This repository contains **only the port's tools and source code**: no file from the original game, no graphics,
 no sound. To build it, you need the original game (freeware) and to regenerate the data (see below).
 
@@ -103,6 +106,9 @@ Portage non officiel sur Mega Drive / Genesis de **Cho Ren Sha 68k** (超連射6
 
 La ROM est disponible dans les *Releases* du dépôt. Elle a été testée sur une vraie console (Wondermega RG-M1 +
 Mega EverDrive Pro) et sous MAME.
+
+**[Page illustrée](https://claude.ai/artifact/GEbNYCTMBeBcmxTze38ueL)** : histoire du jeu, règles, code secret, réglages et toutes les optimisations
+(aussi [en anglais](https://claude.ai/artifact/JNAJnnv1zDwtCkUMQ2fYZS)).
 
 Ce dépôt ne contient **que les outils et les sources du portage** : aucun fichier du jeu d'origine, aucune image,
 aucun son. Pour compiler, il faut récupérer le jeu d'origine (gratuit) et régénérer les données (voir plus bas).
