@@ -13,8 +13,8 @@ no sound. To build it, you need the original game (freeware) and to regenerate t
 
 ## Credits
 
-- Original game: **Yosshin** (Cho Ren Sha 68k, v1.10). All rights to the game, its graphics and its music
-  belong to him.
+- Original game (Cho Ren Sha 68k, v1.10): code and graphics by **Famibe no Yosshin**, sound by
+  **Loser Kashiwagi**. All rights to the game, its graphics and its music belong to them.
 - Mega Drive port: MADevil.
 - [SGDK](https://github.com/Stephane-D/SGDK) (Stephane Dallongeville);
   [portable_mdx](https://github.com/yosshin4004/portable_mdx) (Yosshin) to convert the MDX music.
@@ -83,14 +83,15 @@ Optional files, at the root (not in the repository):
   default, draws full effects while there is room and lightens those that start on a busy screen; AUTO, LIGHT and MIN also
   space out the ship's shots at POWER 2 to 4, each shot being stronger so that the total damage is the same; MIN also
   removes one enemy bullet in three and one boss explosion in three, hence its [EASY] tag), BOSS PLANE (large bosses drawn on a
-  background plane instead of sprites, with the parts the original draws behind them kept behind; the far
-  background fades out while they are on screen and fades back in at the end-of-stage bonus count, except on
-  stage 3 where the front layer slides away and the far background stays), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
+  background plane instead of sprites, with the parts the original draws behind them kept behind; during the
+  bosses of stages 2, 5, 6 and 7, the two background layers are merged into a single picture, and they come back at
+  the end-of-stage bonus count; on stage 3 the front layer slides away and the far background stays), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
   7 % slower there), SHADOW (background drawn with the VDP shadow mode: its dark tones, which normal Mega Drive
   levels turn to black, come back; about 1 % slower). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
   chosen settings.
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
-  (invincibility, starting stage, second loop, bullet and ship speed, boss only).
+  (invincibility, starting stage, second loop, bullet and ship speed, boss only). To use the starting stage or the
+  second loop, start the game with CONTINUE: START always begins at stage 1 of the first loop.
 - The SEGA intro can be skipped with Start, A, B or C.
 
 ---
@@ -108,8 +109,8 @@ aucun son. Pour compiler, il faut récupérer le jeu d'origine (gratuit) et rég
 
 ## Crédits
 
-- Jeu original : **Yosshin** (Cho Ren Sha 68k, v1.10). Tous les droits sur le jeu, ses graphismes et ses musiques
-  lui appartiennent.
+- Jeu original (Cho Ren Sha 68k, v1.10) : code et graphismes de **Famibe no Yosshin**, son de
+  **Loser Kashiwagi**. Tous les droits sur le jeu, ses graphismes et ses musiques leur appartiennent.
 - Portage Mega Drive : MADevil.
 - [SGDK](https://github.com/Stephane-D/SGDK) (Stephane Dallongeville) ;
   [portable_mdx](https://github.com/yosshin4004/portable_mdx) (Yosshin) pour convertir les musiques MDX.
@@ -178,12 +179,14 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
   par défaut, affiche les effets complets quand il y a de la place et allège ceux qui naissent sur un écran chargé ; AUTO, LIGHT et MIN
   espacent aussi les tirs du vaisseau aux niveaux POWER 2 à 4, chaque tir étant renforcé pour garder les mêmes dégâts au total ; MIN retire
   aussi un tir ennemi sur trois et une explosion de boss sur trois, d'où la mention [EASY]), BOSS PLANE (gros boss dessinés sur un
-  plan du décor plutôt qu'en sprites, les pièces que l'original dessine derrière eux restant derrière ; le fond
-  s'efface en fondu pendant qu'ils sont là et revient au décompte des bonus de fin de stage, sauf au stage 3 où
-  la couche avant glisse hors de l'écran et le fond reste), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
+  plan du décor plutôt qu'en sprites, les pièces que l'original dessine derrière eux restant derrière ; pendant
+  les boss des stages 2, 5, 6 et 7, les deux couches du décor sont réunies en une seule image, et elles reviennent au
+  décompte des bonus de fin de stage ; au stage 3, la couche avant glisse hors de l'écran et le fond reste), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
   clignotement, environ 7 % plus lent à cet endroit), SHADOW (décor affiché avec le mode shadow du VDP : ses tons
   sombres, que les niveaux normaux de la Mega Drive mettent au noir, reviennent ; environ 1 % plus lent). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
   c'est mieux) montrent l'effet des réglages choisis.
 - Sur l'écran titre, haut haut bas bas gauche droite gauche droite donne accès, dans CONFIGURE, au menu caché
   d'origine (invincibilité, stage de départ, deuxième tour, vitesse des tirs ennemis et du vaisseau, boss seul).
+  Pour utiliser le stage de départ ou le deuxième tour, lancer la partie avec CONTINUE : START commence toujours au
+  stage 1 du premier tour.
 - L'intro SEGA se passe avec Start, A, B ou C.
