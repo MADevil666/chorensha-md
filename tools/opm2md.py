@@ -14,6 +14,7 @@ Principe (conversion registre par registre, sans réarrangement musical) :
   - les autres voies sont ignorées (et signalées).
 """
 import math
+import os
 import struct
 import sys
 
@@ -580,7 +581,10 @@ class SpeConverter(DynConverter):
     DEUX_OP = {0x3A: ((0, 0, 15, 0), (0, 0, 15, 0)), 0x12: ((6, 1, 22, 0), (0, 1, 24, 2)),
                0x38: ((7, 4, 24, 2), (0, 4, 26, 0))}
 
-    def __init__(self, plan, imp, melo, events, dt2=False, bruit=None):
+    def __init__(self, plan, imp, melo, events, dt2=False, bruit=None, duo=None, loop_t=None):
+        # duo : table du morceau (duo_md.py), (FB et CON, multiples des 4 opérateurs) -> réduction par voix ;
+        # loop_t : point de boucle, où l'état des voies est remis en ordre (la fin du morceau peut en laisser un autre)
+        self.duo, self.loop_t = duo or {}, loop_t if duo else None
         self.plan = [(round(t * VGM_RATE), fm, psg, forme) for t, fm, psg, forme in plan]
         self.spe, self.spe_cle, self.spe_ops = {}, 0, {}
         super().__init__(imp, melo, [], [], events, dt2, bruit)
@@ -620,11 +624,24 @@ class SpeConverter(DynConverter):
         reg = lambda g, x: self.r[g + x * 8 + c]
         mod, port = self.spe[c]
         con = self.r[0x20 + c] & 0x3F
-        fb, mul, tl, e = self.DEUX_OP.get(con, ((con >> 3, reg(0x40, 0), reg(0x60, 0), 0),) * 2)[mod]
+        port_tl = reg(0x60, s)
+        d = self.duo.get((con, tuple(reg(0x40, x) & 15 for x in range(4))))
+        if d:
+            fb, mul, tl, e, s, plus = d[mod]
+            port_tl = max(0, min(127, reg(0x60, s) + plus))
+        else:
+            fb, mul, tl, e = self.DEUX_OP.get(con, ((con >> 3, reg(0x40, 0), reg(0x60, 0), 0),) * 2)[mod]
+        if self.duo:
+            # panoramique commun aux deux voix : celui des voix si elles ont le même, sinon le centre
+            pans = {self.r[0x20 + x] >> 6 for x in self.spe}
+            pan = pans.pop() if len(pans) == 1 else 3
+            if self.spe_ops.get("pan") != pan:
+                self.spe_ops["pan"] = pan
+                self.fmw(0, 0xB6, (pan & 1) << 7 | (pan >> 1) << 6)
         if mod == 0 and self.spe_ops.get("fb") != fb:
             self.spe_ops["fb"] = fb
             self.fmw(0, 0xB2, fb << 3 | 4)
-        val = [(port, (reg(0x40, s), reg(0x60, s), reg(0x80, s), reg(0xA0, s), reg(0xC0, s) & 0x1F, reg(0xE0, s))),
+        val = [(port, (reg(0x40, s), port_tl, reg(0x80, s), reg(0xA0, s), reg(0xC0, s) & 0x1F, reg(0xE0, s))),
                (mod, (mul, tl, reg(0x80, e), reg(0xA0, e), reg(0xC0, e) & 0x1F, reg(0xE0, e)))]
         for op, v in val:
             if self.spe_ops.get(op) != v:
@@ -655,15 +672,46 @@ class SpeConverter(DynConverter):
         self.compte_fin(c)
         del self.ou[c]
 
+    def boucle(self):
+        """point de boucle : on y revient avec les réglages de la fin du morceau. Tout ce qui ne joue pas est coupé, et
+        les instruments seront rechargés à la prochaine note"""
+        self.fmw(0, 0x27, 0x40 if self.reserve else 0)
+        if self.reserve:
+            self.fmw(0, 0xB2, 4)
+            self.spe_ops = {}
+            self.fmw(0, 0x28, self.spe_cle | 2)
+            for c in self.spe:
+                if self.ou.get(c, ("",))[0] == "spe":
+                    self.spe_regle(c)
+                    self.spe_hauteur(c)
+        for n in range(self.NFM):
+            if not self.fm_cle[n] and not (self.reserve and n == 2):
+                self.fmw(0, 0x28, n % 3 + (4 if n >= 3 else 0))
+                self.fm = {c: k for c, k in self.fm.items() if k != n}
+                self.fm_prop[n] = None
+        for n in range(self.NPSG):
+            if ("psg", n) not in self.ou.values():
+                self.psg_env[n].phase, self.psg_vol[n] = "off", 15
+            self.psgw(0x90 | (n << 5) | self.psg_vol[n])
+
     def write(self, t, reg, val):
         while self.plan and t >= self.plan[0][0]:
+            if self.loop_t is not None and self.plan[0][0] > self.loop_t:
+                break
             self.trames(self.plan[0][0])
             self.t = self.plan[0][0]
             self.passage()
+        if self.loop_t is not None and t >= self.loop_t:
+            self.trames(self.loop_t)
+            self.t, self.loop_t = self.loop_t, None
+            self.boucle()
+            return self.write(t, reg, val)
         super().write(t, reg, val)
         c = reg & 7
-        if reg >= 0x28 and self.ou.get(c, ("",))[0] == "spe":
-            if reg < 0x38:
+        if reg >= (0x20 if self.duo else 0x28) and self.ou.get(c, ("",))[0] == "spe":
+            if reg < 0x28:
+                self.spe_regle(c)
+            elif reg < 0x38:
                 self.spe_hauteur(c)
             elif reg >= 0x40:
                 self.spe_regle(c)
@@ -782,7 +830,7 @@ def main(argv):
     src, dst = argv[0], argv[1]
     fm, psg = [0, 1, 2, 3, 4], [5, 6, 7]
     auto = dyn = choisi = dt2 = False
-    bruit = plan = None
+    bruit = plan = duo = None
     i = 2
     while i < len(argv):
         if argv[i] == "--auto":
@@ -793,6 +841,10 @@ def main(argv):
             dt2 = True; i += 1
         elif argv[i] == "--bruit":                           # débit,dB : LFO en bruit doublé par le bruit du PSG
             bruit = (int(argv[i + 1].split(",")[0]), float(argv[i + 1].split(",")[1])); i += 2
+        elif argv[i] == "--duo":                             # réductions à deux opérateurs du morceau (duo_md.py)
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from duo_md import DUO
+            duo = DUO[argv[i + 1]]; i += 2
         elif argv[i] == "--plan":                            # répartition par passage (SpeConverter), voies de 1 à 8 :
             # début:fm,fm,fm,fm,fm:psg,psg,psg[:forme] / ... ; avec une forme, 3e voie FM = voix jointes par des +
             plan = []
@@ -813,7 +865,7 @@ def main(argv):
         imp, melo = importance(events)
         if not choisi:
             fm, psg = voies_auto(events)
-        cv = SpeConverter(plan, imp, melo, events, dt2, bruit) if plan else \
+        cv = SpeConverter(plan, imp, melo, events, dt2, bruit, duo, loop_t) if plan else \
             DynConverter(imp, melo, fm, psg, events, dt2, bruit)
         cv.init()
         for t, reg, val in events:
