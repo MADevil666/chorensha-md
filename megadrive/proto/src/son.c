@@ -25,6 +25,17 @@
 u16 son_derniere_musique __attribute__((used)) = 0xFFFF;
 u32 son_nb_bruitages __attribute__((used));
 
+/* Un fondu en cours (XGM2_fadeOutAndStop) continue même si une autre musique est lancée : il la baisserait puis
+   l'arrêterait (table des scores quittée, puis CONTINUE ou START en moins de 90 images : stage sans musique).
+   SGDK n'a pas de fonction pour l'annuler : on retire sa tâche du retour de trame. */
+extern vu16 VBlankProcess;              /* SGDK (sys.c) */
+static void annule_fondu(void)
+{
+	SYS_disableInts();
+	VBlankProcess &= ~PROCESS_XGM2_FADE_TASK;
+	SYS_enableInts();
+}
+
 void son_musique(u16 n)
 {
 	son_derniere_musique = n;
@@ -32,6 +43,7 @@ void son_musique(u16 n)
 	if (crs_options.muet_bgm) return;                 /* MUTE BGM (configure) */
 	if (n < 0x40 && bgm_table[n])
 	{
+		annule_fondu();
 		XGM2_play(bgm_table[n]);
 		/* musique un peu en retrait : les bruitages (DAC 8 bits) passeraient sinon sous la FM */
 		XGM2_setFMVolume(SON_VOLUME_MUSIQUE);
@@ -39,7 +51,7 @@ void son_musique(u16 n)
 	}
 }
 
-void son_musique_stop(void) { XGM2_stop(); }
+void son_musique_stop(void) { annule_fondu(); XGM2_stop(); }
 void son_musique_fondu(void) { XGM2_fadeOutAndStop(90); }
 
 /* priorité XGM2 (0..15) : celle de SZ2_PCM.CNF / 8, sauf le tir du vaisseau (joué en continu) qui passe après
@@ -102,7 +114,7 @@ void son_image(void)
 void son_raz(void)
 {
 	nDemandes = 0;
-	XGM2_stop();
+	son_musique_stop();
 	for (u16 c = SOUND_PCM_CH1; c <= SOUND_PCM_CH3; c++) XGM2_stopPCM(c);
 	for (u16 i = 0; i < VOIES; i++) voieFin[i] = 0;
 }
