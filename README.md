@@ -8,6 +8,8 @@ Unofficial Mega Drive / Genesis port of **Cho Ren Sha 68k** (超連射68k), a ve
 The ROM is available in the repository's *Releases*. It has been tested on real hardware (Wondermega RG-M1 +
 Mega EverDrive Pro) and in MAME.
 
+**Download the ROM**: [GitHub Releases](https://github.com/MADevil666/chorensha-md/releases/latest) or [itch.io](https://madevil666.itch.io/cho-ren-sha-md).
+
 **[Illustrated guide](https://claude.ai/artifact/JNAJnnv1zDwtCkUMQ2fYZS)**: history of the game, how to play, secret code, options and every optimisation
 (also [in French](https://claude.ai/artifact/GEbNYCTMBeBcmxTze38ueL)).
 
@@ -106,6 +108,8 @@ Portage non officiel sur Mega Drive / Genesis de **Cho Ren Sha 68k** (超連射6
 
 La ROM est disponible dans les *Releases* du dépôt. Elle a été testée sur une vraie console (Wondermega RG-M1 +
 Mega EverDrive Pro) et sous MAME.
+
+**Télécharger la ROM** : [Releases GitHub](https://github.com/MADevil666/chorensha-md/releases/latest) ou [itch.io](https://madevil666.itch.io/cho-ren-sha-md).
 
 **[Page illustrée](https://claude.ai/artifact/GEbNYCTMBeBcmxTze38ueL)** : histoire du jeu, règles, code secret, réglages et toutes les optimisations
 (aussi [en anglais](https://claude.ai/artifact/JNAJnnv1zDwtCkUMQ2fYZS)).
