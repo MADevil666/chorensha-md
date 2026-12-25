@@ -53,5 +53,10 @@ pushd "%ICI%"
 set ERR=%ERRORLEVEL%
 popd
 if not %ERR%==0 exit /b %ERR%
+rem au-dela de 4 Mo, la fin de la ROM n'est plus lisible et le jeu part de travers
+for %%F in ("%ICI%out\rom.bin") do if %%~zF GTR 4194304 (
+  echo ERREUR : ROM de %%~zF octets, plus de 4194304
+  exit /b 1
+)
 python -I "%PROJET%\tools\recomp\relogeur.py" patch "%PROJET%\tools\recomp\config_proto.json" "%ICI%out\rom.bin" "%ICI%out\symbol.txt" || exit /b 1
 exit /b 0

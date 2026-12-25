@@ -24,6 +24,9 @@
 	Couleurs : pendant le boss, le décor tient sur PAL2 (decor.c, decor_fusion.h) et PAL3 porte la palette d'origine du
 	boss. Ses éclairs (blanc : touché, rouge : presque détruit) ne changent que ces 16 couleurs. Les objets de la même
 	palette restés en sprites l'utilisent aussi (crs_spr_pal_vraie).
+	Bords : le plan a la largeur de l'aire de jeu (256 px). Défilé entre deux tuiles, sa colonne du bord gauche est
+	aussi celle du bord droit : ce qui sortait à gauche réapparaissait à droite. Cette colonne a ses propres tuiles,
+	composées ici avec les pixels de chaque côté (colonne_bord).
 	Limite : les parties du boss du stage 7 (centre, deux bras) clignotent séparément dans l'original ; ici, une
 	seule palette pour tout le plan : le boss entier fait l'éclair de la partie touchée.
 */
@@ -45,6 +48,8 @@ void crs_spr_rend(void);
 #define RANGEES         64              /* hauteur du plan */
 #define LIGNES_DEFILE   36              /* au plus : image fixe dans le plan, cachée en défilant sur 28 rangées vides */
 #define COMP_MAX        4
+/* fonctions compilées pour la taille : la ROM de 4 Mo est presque pleine (contrôle dans build.bat) */
+#define COMPACT         __attribute__((noinline, optimize("Os")))
 
 enum { LIBRE, CHARGEMENT, FONDU, ACTIF };    /* FONDU : couche avant du décor qui se retire (decor.c), boss en sprites */
 static u16 etat, absent, tuile0, envoyees, jeu;
@@ -64,6 +69,18 @@ static u16 sale0 = RANGEES, sale1;      /* rangées à envoyer [sale0, sale1[ */
 static u16 hPlan;                       /* rangées du plan qui peuvent ne pas être vides */
 static bool differe;                    /* dans crs_plan_image : le plan est envoyé avec l'image */
 u16 crs_plan_octets;                    /* envoyés pour le plan à cette image (budget DMA, crs_spr.c) */
+
+/* Colonne partagée par les deux bords : une tuile par rangée d'image (rangée & 31 ; 29 visibles au plus), en VRAM
+   dans la place libre après la table des sprites ($F700-$FFFF, plans de 32 x 64). Composées dans le tampon du
+   profileur (crs_echant.s, 1 Ko : la RAM est pleine) ; pendant une mesure, la colonne n'est pas corrigée. */
+#define TUILE_BORD      (0xF800 / 32)
+#define BORD            1000            /* montre[] : colonne d'image + BORD = colonne partagée */
+extern u32 crs_echant_tampon[32 * 8];
+extern u16 crs_echant_demande;
+static s8 bordDe[32];                   /* rangée d'image composée dans chaque tuile, -1 : aucune */
+static s16 bordCol;                     /* colonne d'image du bord gauche */
+static u16 bordR;                       /* pixels de la tuile visibles à droite (1 à 7), le reste à gauche */
+u16 crs_plan_octets_bord;               /* part de crs_plan_octets */
 
 static void salit(u16 r0, u16 r1)
 {
@@ -88,11 +105,11 @@ u16 *crs_plan_tampon(bool vide)
 }
 static void envoi_plan(void)
 {
-	crs_plan_octets = 0;
+	crs_plan_octets = crs_plan_octets_bord;
 	if (sale0 < sale1)
 	{
 		DMA_queueDma(DMA_VRAM, miroir + (sale0 << 5), VDP_BG_A + (sale0 << 6), (sale1 - sale0) << 5, 2);
-		crs_plan_octets = (sale1 - sale0) << 6;
+		crs_plan_octets += (sale1 - sale0) << 6;
 	}
 	else
 		for (u16 k = 0; k < nCols; k++)
@@ -120,7 +137,7 @@ void crs_plan_raz(void)
 }
 
 /* emprunte la place des tuiles du jeu j et commence son chargement ; FALSE si le cache ne peut pas la prêter */
-static bool charge(u16 j)
+static COMPACT bool charge(u16 j)
 {
 	/* seulement ce que le jeu demande (le plus gros : stage 7, 123 emplacements) : le cache garde au moins
 	   CACHE_MIN emplacements (crs_spr.c) et n'en a que 182 depuis les tuiles du HUD ajoutées ; 120 fixes ne
@@ -153,7 +170,7 @@ static bool chargement(void)
    du décor a le temps de sortir à sa vitesse normale (au plus ~120 images, stage 6) et les tuiles du boss d'être
    chargées : il arrive directement sur le plan. (Stages 1, 4, 5 : boss en sprites, rien à faire.) */
 static const u16 musiques_boss[][2] = { { 0x20, 2952 }, { 0x22, 2865 }, { 0x23, 2868 }, { 0x25, 2910 }, { 0x26, 2897 }, { 0x27, 2939 } };
-void crs_plan_musique(u16 n)
+void COMPACT crs_plan_musique(u16 n)
 {
 	if (!crs_options.plan_boss || etat != LIBRE) return;
 	crs_attend_envoi();                             /* cache des motifs et plan A modifiés pendant la logique */
@@ -176,6 +193,87 @@ static inline u16 valeur(s16 ir, s16 ic)
 	return img->carte[ir * img->cols + ic] + tuile0 - 1 + 0x8000;    /* priorité haute : devant les objets que le boss couvre */
 }
 
+/* case de carte (ir, ic), 0 si elle est hors de l'image ou vide (dernière tuile du jeu) */
+static COMPACT u16 case_pleine(s16 ir, s16 ic)
+{
+	if (ir < 0 || ir >= (s16)img->rows || ic < 0 || ic >= (s16)img->cols) return 0;
+	u16 v = img->carte[ir * img->cols + ic];
+	return (v & 0x7FF) == plan_jeux[jeu].nTuiles ? 0 : v;
+}
+/* case du plan pour la rangée ir et la colonne montrée m (montre[]) */
+static COMPACT u16 valeur_montre(s16 ir, s16 m)
+{
+	if (m < BORD / 2) return valeur(ir, m);
+	u16 v = case_pleine(ir, m - BORD);
+	if (!v) v = case_pleine(ir, m - BORD + 32);
+	return v ? (v & 0x7800) + 0x8000 + TUILE_BORD + (ir & 31) : 0;
+}
+/* pixels « masque » de la case v (miroirs de v appliqués) ajoutés à la tuile d */
+static COMPACT void ajoute(u32 *d, u16 v, u32 masque)
+{
+	const u32 *s = plan_jeux[jeu].tuiles + (((v & 0x7FF) - 1) << 3);
+	s16 pas = 1;
+	if (v & 0x1000) { s += 7; pas = -1; }
+	if (v & 0x0800)
+		for (u16 k = 8; k; k--, s += pas)
+		{
+			u32 x = *s;
+			if (x)
+			{
+				x = ((x & 0x0F0F0F0F) << 4) | ((x >> 4) & 0x0F0F0F0F);
+				x = ((x & 0x00FF00FF) << 8) | ((x >> 8) & 0x00FF00FF);
+				x = (x << 16) | (x >> 16);
+				*d |= x & masque;
+			}
+			d++;
+		}
+	else
+		for (u16 k = 8; k; k--, s += pas) *d++ |= *s & masque;
+}
+/* tuiles de la colonne partagée pour les rangées visibles : seulement celles qui ont changé */
+static void __attribute__((noinline)) colonne_bord(s16 y0, s16 debut, u16 r, bool neuf)
+{
+	if (neuf || debut != bordCol || r != bordR)
+	{
+		memset(bordDe, -1, sizeof(bordDe));
+		bordCol = debut;
+		bordR = r;
+	}
+	/* masques des pixels montrés à gauche : tuile à l'endroit, tuile en miroir */
+	u32 endroit = 0xFFFFFFFF >> (r << 2), envers = 0xFFFFFFFF << (r << 2);
+	const PlanJeu *j = &plan_jeux[jeu];
+	u16 vide = j->nTuiles, cols = img->cols;
+	bool aG = debut >= 0, aD = debut + 32 < (s16)cols;
+	u16 t0 = 32, t1 = 0;
+	s16 ir = (s16)(-y0) >> 3, fin = ir + 29;
+	if (ir < 0) ir = 0;
+	if (fin > (s16)img->rows) fin = img->rows;
+	const u16 *s = img->carte + (s16)(ir * cols) + debut;
+	for (; ir < fin; ir++, s += cols)
+	{
+		u16 t = ir & 31;
+		if (bordDe[t] == ir) continue;
+		bordDe[t] = ir;
+		u16 v = aG ? s[0] : vide, d = aD ? s[32] : vide;
+		bool deux = FALSE, droite = FALSE;
+		if ((v & 0x7FF) == vide) { v = d; droite = TRUE; if ((v & 0x7FF) == vide) continue; }     /* case 0 dans le plan */
+		else deux = (d & 0x7FF) != vide;
+		/* tuile gardée dans son sens d'origine : la case du plan porte les miroirs de v (valeur_montre) */
+		u32 m = (v & 0x0800) ? envers : endroit;
+		if (droite) m = ~m;
+		u32 *c = crs_echant_tampon + (t << 3);
+		const u32 *q = j->tuiles + (((v & 0x7FF) - 1) << 3);
+		c[0] = q[0] & m; c[1] = q[1] & m; c[2] = q[2] & m; c[3] = q[3] & m;
+		c[4] = q[4] & m; c[5] = q[5] & m; c[6] = q[6] & m; c[7] = q[7] & m;
+		if (deux) ajoute(c, d ^ (v & 0x1800), ~m);
+		if (t < t0) t0 = t;
+		if (t >= t1) t1 = t + 1;
+	}
+	if (t0 >= t1) return;
+	DMA_queueDma(DMA_VRAM, crs_echant_tampon + (t0 << 3), (TUILE_BORD + t0) << 5, (t1 - t0) << 4, 2);
+	crs_plan_octets_bord = (t1 - t0) << 5;
+}
+
 /* n cases de carte copiées, décalées de « plus » (deux par deux : pas de retenue entre les deux moitiés du mot long,
    carte < $8000 et plus = $8000 + première tuile - 1) */
 typedef u32 __attribute__((may_alias, aligned(2))) u32a;
@@ -186,7 +284,7 @@ static inline void copie(u16 *d, const u16 *s, u16 n, u16 plus)
 	if (n & 1) *d = *s + plus;
 }
 /* toutes les cases montrées, rangée par rangée (nouvelle image : souvent, quand le boss est animé) */
-static void remplit(s16 debut, u16 h)
+static void __attribute__((noinline)) remplit(s16 debut, u16 h)
 {
 	s16 a = debut < 0 ? 0 : debut, b = debut + 32 < (s16)img->cols ? debut + 32 : (s16)img->cols;
 	u16 plus = tuile0 - 1 + 0x8000;
@@ -208,7 +306,7 @@ static void remplit(s16 debut, u16 h)
 }
 
 /* tuiles du plan : celles de l'image visibles quand son coin est en (x0, y0) à l'écran ; neuf : tout réécrire */
-static void anneau(s16 x0, s16 y0, bool neuf)
+static void __attribute__((noinline, optimize("O2"))) anneau(s16 x0, s16 y0, bool neuf)
 {
 	bool grand = img->rows > LIGNES_DEFILE;
 	u16 h = grand ? RANGEES : img->rows;
@@ -236,17 +334,25 @@ static void anneau(s16 x0, s16 y0, bool neuf)
 	}
 	hCols = h;
 	s16 debut = (s16)(-x0) >> 3;
-	if (neuf) { remplit(debut, h); return; }
+	u16 r = -x0 & 7;
+	bool bord = r && !crs_echant_demande && debut > -33 && debut < (s16)img->cols && (debut >= 0 || debut + 32 < (s16)img->cols);
+	if (bord) colonne_bord(y0, debut, r, neuf);
+	if (neuf)
+	{
+		remplit(debut, h);
+		change[0] = change[1] = 0;              /* seule la colonne partagée reste à écrire */
+	}
 	for (s16 k = 0; k < 32; k++)
 	{
 		s16 ic = debut + k;
 		u16 p = ic & 31;
+		if (!k && bord) ic += BORD;
 		if (montre[p] == ic) continue;
 		montre[p] = ic;
 		u16 *m = miroir + p, *c = nCols < COLS_DMA ? colDma[nCols] : NULL;
 		for (u16 q = 0; q < h; q++, m += 32)
 		{
-			*m = valeur(ligneDe[q], ic);
+			*m = valeur_montre(ligneDe[q], ic);
 			if (c) *c++ = *m;
 		}
 		if (nCols < COLS_DMA) colDe[nCols++] = p;
@@ -256,7 +362,7 @@ static void anneau(s16 x0, s16 y0, bool neuf)
 	{
 		if (!(change[q >> 5] & (1UL << (q & 31)))) continue;
 		u16 *m = miroir + (q << 5);
-		for (u16 p = 0; p < 32; p++) *m++ = valeur(ligneDe[q], montre[p]);
+		for (u16 p = 0; p < 32; p++) *m++ = valeur_montre(ligneDe[q], montre[p]);
 		salit(q, q + 1);
 	}
 	/* rangées et colonnes changées ensemble : un seul envoi */
@@ -323,6 +429,7 @@ void crs_plan_image(u16 nV)
 {
 	teinte = 0;
 	crs_plan_prio = 0;
+	crs_plan_octets_bord = 0;
 	differe = TRUE;
 	plan_image(nV);
 	differe = FALSE;

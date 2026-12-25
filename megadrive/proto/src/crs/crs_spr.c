@@ -575,7 +575,7 @@ static u16 __attribute__((noinline)) pre_affiche(CrsObjet *o, u16 n)
 }
 
 void crs_plan_image(u16 nV);
-extern u16 crs_plan_octets;
+extern u16 crs_plan_octets, crs_plan_octets_bord;
 
 /* affiche les éléments [a, b) de la liste « objets composés puis sprites simples » ; renvoie l'indice du
    premier élément qui n'a pas pu être affiché entièrement, ou 0xFFFF si tout est passé */
@@ -683,9 +683,10 @@ void crs_spr_affiche(void)
 	}
 	crs_plan_image(nV);                             /* boss final sur le plan A (crs_plan.c) */
 	/* tuiles du plan envoyées à cette image : autant de motifs en moins, pour tenir dans le retour de trame */
-	nEnvois = (crs_plan_octets + decor_octets) >> 7;
+	nEnvois = (crs_plan_octets - crs_plan_octets_bord + decor_octets) >> 7;
 	decor_octets = 0;
 	if (nEnvois > MAX_ENVOIS / 2) nEnvois = MAX_ENVOIS / 2;
+	nEnvois += (crs_plan_octets_bord + 127) >> 7;
 	nObj = crs_nb_objets();
 	/* boss sur le plan (priorité haute) : les objets que l'original dessine derrière lui (priorité XSP inférieure)
 	   sont mis en fin de liste, dans le même ordre, et affichés en priorité basse, derrière le plan */
