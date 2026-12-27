@@ -2,12 +2,17 @@
 	Boucle de jeu de SZ2.X (boucle_jeu, $0038a2) reconstituée autour du code d'origine relogé :
 	mêmes initialisations, puis à chaque image la même suite d'appels que l'original. Les fonctions
 	système (affichage XSP, son, texte, manette) sont remplacées par les talons de crs_talons.s / ici.
+	Compilé aussi pour le deuxième processeur du Mega-CD (SUB, sub/mk.py), qui fait alors la logique (cd.c).
 */
 #include "crs.h"
 #include "../decor.h"
 #include "../son.h"
 #include "../score.h"
 #include "../texte.h"
+#include "cd.h"
+#ifdef SUB
+#include "../../sub/sub.h"
+#endif
 
 extern const u8 crs_ram_init[];
 extern u32 crs_appel(u32 adresse, u32 a1, u32 a2, u32 a3);
@@ -19,16 +24,23 @@ u8 crs_ram[CRS_RAM_TAILLE] __attribute__((aligned(4), used));
 u16 crs_hasard_compteur __attribute__((used));
 u32 crs_inconnu_retour __attribute__((used));
 u16 crs_inconnu_nombre __attribute__((used));
+#ifndef SUB         /* deuxième processeur : dans la mémoire d'échange (sub.ld) */
 CrsSprite crs_spr_tampon[CRS_SPR_MAX + 1] __attribute__((used));
 CrsObjet crs_obj_tampon[CRS_OBJ_MAX + 1] __attribute__((used));
 /* effets (talons filtrés de crs_talons.s) : affichés après le reste */
 CrsSprite crs_spre_tampon[CRS_SPRE_MAX + 1] __attribute__((used));
 CrsObjet crs_obje_tampon[CRS_OBJE_MAX + 1] __attribute__((used));
+#endif
 CrsSprite *crs_spre_ptr __attribute__((used));
 /* tirs du vaisseau (appel 00674e) : affichés après le jeu et avant les effets ; en cas de saturation (80 sprites),
    ce sont eux qui alternent, pas le boss ni les tirs ennemis */
+#ifndef SUB
 CrsSprite crs_sprt_tampon[CRS_SPRT_MAX + 1] __attribute__((used));
 CrsCh crs_ch_tampon[CRS_CH_MAX] __attribute__((used));
+CrsSprite *crs_l_spr = crs_spr_tampon, *crs_l_spre = crs_spre_tampon, *crs_l_sprt = crs_sprt_tampon;
+CrsObjet *crs_l_obj = crs_obj_tampon, *crs_l_obje = crs_obje_tampon;
+CrsCh *crs_l_ch = crs_ch_tampon;
+#endif
 CrsCh *crs_ch_ptr __attribute__((used));
 CrsSprite *crs_sprt_ptr __attribute__((used));
 CrsObjet *crs_obje_ptr __attribute__((used));
@@ -156,7 +168,11 @@ void crs_profil_cumul(void)
 	for (u16 i = 0; i < 9; i++) precD[i] = d[i];
 	crs_profil_n++;
 }
+#ifdef SUB
+u32 crs_maintenant(void) { return 0; }
+#else
 u32 crs_maintenant(void) { u16 v = GET_VCOUNTER; return vtimer * 262 + (v >= 0xE0 ? v - 0xE0 : v + 262 - 0xE0); }
+#endif
 static inline u32 maintenant(void) { return crs_maintenant(); }
 #define PROFIL(i)       do { if (crs_profil_actif) crs_profil[i] = maintenant(); } while (0)
 /* détail de l'étape vaisseau : cumul des durées entre points (crs_vprof[i] : du point i - 1, ou de PROFIL(0), au point i) */
@@ -172,6 +188,9 @@ static u32 vprec;
 /* variables du groupe D_04a0a4 qui n'ont pas de nom dans la carte (CRS_OFF_X68, crs.h) */
 #define G1(a)           CRS_OFF_X68(a)
 
+#ifndef SUB
+extern void *crs_prep;                           /* sprites préparés par le Mega-CD (crs_spr.c) */
+#endif
 void crs_tampons_vides(void)
 {
 	crs_spr_ptr = crs_spr_tampon;
@@ -185,14 +204,23 @@ void crs_tampons_vides(void)
 	crs_sprt_ptr = crs_sprt_tampon;
 	crs_ch_ptr = crs_ch_tampon;
 	crs_nb_obj_vaisseau = 0;
+#ifndef SUB
+	crs_l_spr = crs_spr_tampon; crs_l_obj = crs_obj_tampon; crs_l_spre = crs_spre_tampon; crs_l_obje = crs_obje_tampon;
+	crs_l_sprt = crs_sprt_tampon; crs_l_ch = crs_ch_tampon;
+	crs_prep = NULL;
+#endif
 }
 u16 crs_nb_obj_vaisseau;
 
-u16 crs_nb_sprites(void) { return crs_spr_ptr - crs_spr_tampon; }
+#ifndef SUB
+u16 crs_nb_sprites(void) { return crs_spr_ptr - crs_l_spr; }
+u16 crs_nb_sprites_e(void) { return crs_spre_ptr - crs_l_spre; }
+u16 crs_nb_objets_e(void) { return crs_obje_ptr - crs_l_obje; }
+u16 crs_nb_sprites_t(void) { return crs_sprt_ptr - crs_l_sprt; }
+u16 crs_nb_objets(void) { return crs_obj_ptr - crs_l_obj; }
+#else
 u16 crs_nb_objets(void) { return crs_obj_ptr - crs_obj_tampon; }
-u16 crs_nb_sprites_e(void) { return crs_spre_ptr - crs_spre_tampon; }
-u16 crs_nb_objets_e(void) { return crs_obje_ptr - crs_obje_tampon; }
-u16 crs_nb_sprites_t(void) { return crs_sprt_ptr - crs_sprt_tampon; }
+#endif
 
 /* réglages du menu (menu.c) */
 CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_AUTO, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0, 1 };
@@ -295,11 +323,15 @@ void crs_partie(u16 mode)
 		CRS_W(CRS_OFF_puissance) = crs_options.puissance;
 		APPEL(tir_niveau);
 	}
+#ifndef SUB
+	cd_partie(mode);
+#endif
 }
 
 /* fin d'une partie (START ou CONTINUE), comme la fin de boucle_jeu (L_003a50) : bonus en attente ajouté au score,
    table des scores (F_00132c : stage atteint, ou « all » si le jeu est fini, la reprise passant alors au stage 1 du
    tour suivant), puis le point de reprise devient l'état atteint (D_04a0ea -> D_04a0dc) */
+#ifndef SUB
 void crs_fin_partie(void)
 {
 	CRS_L(CRS_OFF_score) += CRS_L(CRS_OFF_score_ajout);
@@ -309,9 +341,25 @@ void crs_fin_partie(void)
 	if (fini) CRS_W(CRS_OFF_niveau) = (CRS_W(CRS_OFF_niveau) & 0xE0) | 1;
 	memcpy(crs_options.suite, crs_ram + CRS_OFF_score, 14);
 }
+#endif
 
 bool crs_image(void)
 {
+#ifndef SUB
+	if (crs_cd)
+	{
+		/* la logique vient du deuxième processeur ; le reste de l'image est fait ici, dans le même ordre */
+		PROFIL(0);
+		if (!cd_image()) return FALSE;
+		PROFIL(1);
+		PROFIL(2);
+		decor_image();
+		PROFIL(3);
+		CRS_W(CRS_OFF_image_jeu)++;
+		son_image();
+		return TRUE;
+	}
+#endif
 	if (CRS_W(CRS_OFF_fin_partie)) return FALSE;
 
 	s16 c = CRS_W(CRS_OFF_compte_a0c2);
@@ -357,6 +405,9 @@ bool crs_image(void)
 	CRS_W(CRS_OFF_drapeau_a0c0) = 0;
 	crs_objets_execute(crs_ram + CRS_OFF_liste_tete);   /* objets_execute (F_004094) */
 	PROFIL(2);
+#ifdef SUB
+	sub_resultats();                                 /* état d'avant le décor, pour le principal */
+#endif
 	decor_image();                                   /* F_0056ae */
 	PROFIL(3);
 	CRS_W(CRS_OFF_image_jeu)++;

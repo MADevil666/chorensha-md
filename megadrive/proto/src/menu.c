@@ -27,6 +27,7 @@
 #include "son.h"
 #include "score.h"
 #include "crs/crs.h"
+#include "crs/cd.h"
 
 extern const u8 crs_donnees[];
 #define DONNEE(a)       ((const char *)crs_donnees + ((a) - 0x3c104))
@@ -62,7 +63,7 @@ static void logo(s16 y)
 	crs_spr_nsupp = 0;
 	if (y >= 0)
 	{
-		CrsObjet *o = crs_obj_tampon;
+		CrsObjet *o = crs_l_obj;
 		o->x = 0x400 >> 6;
 		o->y = y + 16;
 		o->numero = 0;
@@ -212,29 +213,26 @@ static void valeur(u16 i)
 }
 
 /* jauges des réglages MEGA DRIVE (à droite, colonnes 29 à 38) : NO FLICKER (peu de sprites qui clignotent), SPEED
-   (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. SPEED : environ un point pour 3,5 %
-   d'images vidéo en plus. Mesures sous MAME (2026-12-22, avec l'avance de la logique de main.c ; tools/recomp/cadence.py,
-   même partie au pilote automatique ; « coupés » = images où des tirs ou des ennemis alternent) :
-   - EFFECTS, stages 1 à 7, 4000 étapes chacun : FULL / LIGHT / MIN = 31652 / 30481 / 29516 images vidéo (+7,2 %,
-     +3,3 %, 0) ; effets qui alternent 9650 / 1137 / 223 images ; tirs ou ennemis coupés 2325 / 716 / 447 (surtout
-     stages 5 et 6) ; qualité : tout / 1 boule d'explosion sur 5, 1 impact et 1 gros débris sur 2, 1 débris fin sur 4 /
-     1 boule sur 9, 1 impact et 1 gros débris sur 4, 1 débris fin sur 8, un tiers de tirs ennemis et d'explosions de
-     boss en moins ;
-   - EFFECTS AUTO, mêmes parties : 31034 images (+5,1 %) ; effets qui alternent 1732 images ; tirs ou ennemis coupés
-     710 ; 21 % des effets naissent complets, les autres comme en LIGHT ; tirs du vaisseau à la cadence de LIGHT ;
-   - BOSS PLANE, boss 2, 3, 5, 6 et 7 : OFF 27243 images contre 24726 (+10,2 %), coupés 4679 contre 1356 ; ON : pas
+   (fluidité), QUALITY (fidélité à l'original) ; JAUGE points, les verts = mieux. Même échelle avec et sans Mega-CD.
+   SPEED : 5 = pleine vitesse, un point de moins environ par 3,5 % d'images vidéo en plus. Mesures sous Genesis Plus GX
+   (2026-12-27, même partie au pilote automatique, avec / sans Mega-CD) :
+   - EFFECTS, stages 1 à 7, 21000 étapes : FULL +2,1 / +14,9 % ; LIGHT +1,4 / +10,0 % ; MIN +1,8 / +6,5 % ;
+     AUTO +1,5 / +11,6 % ; images coupées, jeu puis effets, avec : 1831 6489, 376 708, 244 133, 385 800 ; sans : 2207 6482,
+     640 771, 480 181, 641 1199 (TURRETS [merged] avec, [normal] sans) ;
+   - TURRETS, stage 5, AUTO : MERGED +4,6 / +8,7 % ; images coupées 633 contre 1045 avec, 720 contre 1111 sans ;
+   - BOSS PLANE, boss 2, 3, 5, 6 et 7 : OFF +2,5 / +3,7 % (boss 6 : +13 / +20 %), jeu coupé 830 contre 118 ; ON : pas
      d'éclair quand le boss est touché, un des deux plans du décor retiré pendant le boss ;
-   - TURRETS, stage 5 : MERGED 5238 images contre 4903 (+6,8 % ; +11,9 % en FULL), coupés 174 contre 447 ;
-   - SHADOW, stage 5 : ON 4903 images contre 4830 (+1,5 %, pas de point retiré) ; OFF : tons sombres du décor perdus
-     (fond du stage 1 presque noir). */
+   - qualité : tout / 1 boule d'explosion sur 5, 1 impact et 1 gros débris sur 2, 1 débris fin sur 4 / 1 boule sur 9,
+     1 impact et 1 gros débris sur 4, 1 débris fin sur 8, un tiers de tirs ennemis et d'explosions de boss en moins ;
+   - SHADOW : ON +1,5 % (pas de point retiré) ; OFF : tons sombres du décor perdus (fond du stage 1 presque noir). */
 #define JAUGE           5
 static void jauges(void)
 {
-	static const u8 effetsF[CRS_EFFETS_NB] = { 3, 1, 0, 1 }, effetsS[CRS_EFFETS_NB] = { 2, 1, 0, 1 },
+	static const u8 effetsF[CRS_EFFETS_NB] = { 3, 1, 0, 1 }, effetsS[CRS_EFFETS_NB] = { 4, 3, 2, 3 },     /* sans Mega-CD */
 	                effetsQ[CRS_EFFETS_NB] = { 0, 2, 3, 1 };
 	const CrsOptions *o = &crs_options;
 	s16 f = JAUGE - effetsF[o->effets] - (o->plan_boss ? 0 : 2) - (o->tourelles ? 0 : 1);
-	s16 s = JAUGE - effetsS[o->effets] - (o->plan_boss ? 0 : 3) - (o->tourelles ? 2 : 0);
+	s16 s = JAUGE - (crs_cd ? 0 : effetsS[o->effets]) - (o->plan_boss ? 0 : 1) - (o->tourelles ? (crs_cd ? 1 : 2) : 0);
 	s16 q = JAUGE - effetsQ[o->effets] - (o->plan_boss ? 1 : 0) - (o->ombre ? 0 : 1);
 	if (menu_code_ok)
 	{
@@ -350,6 +348,7 @@ static void dessine_titre(void)
 	hud_plein_ecran();
 	hud_bande();
 	hud_ecrit(13, 20, "START\n\nCONTINUE\n\nCONFIGURE\n\nCREDITS");
+	if (crs_cd) hud_ecrit(33, 22, "MEGA-CD");        /* la logique tourne sur son processeur (crs/cd.c) */
 }
 
 static u16 menu_titre(void);

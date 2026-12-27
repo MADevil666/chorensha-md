@@ -802,6 +802,208 @@ crs_spr_emet_spr:
 11:	bsr	manque
 	bpl.s	12b
 	bra.s	8b
+/* ------------------------------------------------------------------ sprites préparés par le Mega-CD (sub/prep.s : formats)
+   u16 crs_spr_emet_prep_spr(const u16 *pieces, u16 n) : comme crs_spr_emet_spr
+   u16 crs_spr_emet_prep(const u16 *place, u16 n, const u16 *flux) : comme crs_spr_emet_obj ; s'arrête aussi à un objet non
+   préparé (place $FFFF). d4 = fin de la table, d7 = image */
+/* d5 = clé, a0 -> index d'attributs, y, taille, x ; \suite : motif impossible à charger, a0 sur la pièce suivante */
+.macro PRETE suite
+	move.w	%d5, %d0
+	andi.w	#0x7FF, %d0
+	moveq	#0, %d6
+	move.b	(%a3,%d0.w), %d6
+	beq.s	91\@f
+	subq.w	#1, %d6
+	add.w	%d6, %d6
+	cmp.w	(%a4,%d6.w), %d5
+	beq.s	90\@f
+	move.w	%d0, %d6
+	addi.w	#2048, %d6
+	move.b	(%a3,%d6.w), %d6
+	andi.w	#0xFF, %d6
+	beq.s	91\@f
+	subq.w	#1, %d6
+	add.w	%d6, %d6
+	cmp.w	(%a4,%d6.w), %d5
+	beq.s	90\@f
+91\@:	bsr	manque
+	bpl.s	90\@f
+	addq.l	#8, %a0
+	bra	\suite
+90\@:	move.w	%d7, (%a5,%d6.w)
+	move.w	(%a0)+, %d1
+	move.w	(%a6,%d1.w), %d1
+	add.w	%d6, %d1
+	add.w	%d6, %d1
+	move.l	(%a0)+, (%a1)+
+	move.w	%d1, (%a1)+
+	move.w	(%a0)+, (%a1)+
+.endm
+	.globl	crs_spr_emet_prep_spr
+crs_spr_emet_prep_spr:
+	ENTREE
+	movea.l	52(%sp), %a0
+	move.l	%a2, %d4
+	move.w	crs_spr_image, %d7
+	move.w	58(%sp), %d3
+	bra	8f
+0:	move.w	(%a0)+, %d5
+	bmi.s	7f
+	PRETE	8f
+	cmpa.l	%d4, %a1
+	bcc.s	9f
+8:	dbra	%d3, 0b
+9:	move.w	58(%sp), %d0
+	subq.w	#1, %d0
+	sub.w	%d3, %d0
+	move.w	%d0, (%sp)
+	bra	sortie
+7:	addq.l	#8, %a0
+	dbra	%d3, 0b
+	bra.s	9b
+
+	.globl	crs_spr_emet_prep
+crs_spr_emet_prep:
+	ENTREE
+	move.l	%a2, %d4
+	move.w	crs_spr_image, %d7
+	bra	8f
+0:	movea.l	52(%sp), %a2
+	moveq	#0, %d0
+	move.w	(%a2)+, %d0
+	cmpi.w	#0xFFFF, %d0
+	beq	sortie
+	move.l	%a2, 52(%sp)
+	movea.l	60(%sp), %a0
+	adda.l	%d0, %a0
+1:	move.w	(%a0)+, %d5
+	bmi.s	3f
+	PRETE	1b
+	cmpa.l	%d4, %a1
+	bcs.s	1b
+	bra	sortie
+3:	cmpi.w	#0x8001, %d5
+	beq.s	20f
+	cmpi.w	#0xFFFF, %d5
+	bne	30f
+	addq.w	#1, (%sp)
+8:	subq.w	#1, 58(%sp)
+	bcc	0b
+	bra	sortie
+	/* paire (voir « paire ») : d2, d3 = clés dans l'ordre de rangement */
+20:	move.w	(%a0)+, %d2
+	move.w	(%a0)+, %d3
+	move.w	%d2, %d0
+	andi.w	#0x7FF, %d0
+	moveq	#0, %d6
+	move.b	(%a3,%d0.w), %d6
+	beq.s	5f
+	subq.w	#1, %d6
+	add.w	%d6, %d6
+	lea	(%a4,%d6.w), %a2
+	cmp.w	(%a2), %d2
+	bne.s	4f
+	cmp.w	2(%a2), %d3
+	beq.s	6f
+4:	tst.w	%d6
+	beq.s	5f
+	subq.w	#2, %d6
+	cmp.w	-(%a2), %d2
+	bne.s	5f
+	cmp.w	2(%a2), %d3
+	beq.s	6f
+5:	movem.l	%a0-%a1, -(%sp)
+	moveq	#0, %d6
+	move.w	%d2, %d6
+	lsr.w	#8, %d6
+	lsr.w	#3, %d6
+	move.l	%d6, -(%sp)
+	moveq	#0, %d6
+	move.w	%d3, %d6
+	andi.w	#0x7FF, %d6
+	move.l	%d6, -(%sp)
+	moveq	#0, %d6
+	move.w	%d0, %d6
+	move.l	%d6, -(%sp)
+	jsr	crs_spr_charge2
+	lea	12(%sp), %sp
+	movem.l	(%sp)+, %a0-%a1
+	move.w	%d0, %d6
+	bpl.s	7f
+	addq.l	#6, %a0
+	bra	1b
+7:	add.w	%d6, %d6
+6:	move.w	%d7, (%a5,%d6.w)
+	move.w	%d7, 2(%a5,%d6.w)
+	move.w	(%a0)+, %d1
+	move.w	(%a6,%d1.w), %d1
+	add.w	%d6, %d1
+	add.w	%d6, %d1
+	move.w	(%a0)+, (%a1)+
+	move.w	#0x0D00, (%a1)+
+	move.w	%d1, (%a1)+
+	move.w	(%a0)+, (%a1)+
+	cmpa.l	%d4, %a1
+	bcs	1b
+	bra	sortie
+	/* bloc : d2 = desc, d3 = case ; a0 -> index, y, taille, x, clés */
+30:	move.w	(%a0)+, %d2
+	move.w	(%a0)+, %d3
+	moveq	#3, %d6
+31:	lea	crs_spr_quadDe, %a2
+	moveq	#0, %d0
+	move.b	(%a2,%d3.w), %d0
+	beq.s	32f
+	subq.w	#1, %d0
+	lea	crs_spr_blocDe, %a2
+	cmp.b	(%a2,%d0.w), %d2
+	bne.s	32f
+	add.w	%d0, %d0
+	lea	(%a4,%d0.w), %a2
+	move.l	8(%a0), %d1
+	cmp.l	(%a2)+, %d1
+	bne.s	32f
+	cmpi.b	#0x30, %d2
+	bcs.s	33f
+	move.l	12(%a0), %d1
+	cmp.l	(%a2), %d1
+	beq.s	33f
+32:	addq.b	#1, %d3
+	dbra	%d6, 31b
+	movem.l	%a0-%a1, -(%sp)
+	moveq	#0, %d0
+	move.b	%d2, %d0
+	move.l	%d0, -(%sp)
+	pea	8(%a0)
+	jsr	crs_spr_charge_bloc
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %a0-%a1
+	add.w	%d0, %d0
+	bpl.s	33f
+	lea	12(%a0), %a0
+	cmpi.b	#0x30, %d2
+	bcs	1b
+	addq.l	#4, %a0
+	bra	1b
+33:	lea	(%a5,%d0.w), %a2		/* d0 = premier emplacement * 2 */
+	move.w	%d7, (%a2)+
+	move.w	%d7, (%a2)+
+	move.w	(%a0)+, %d1
+	move.w	(%a6,%d1.w), %d1
+	add.w	%d0, %d1
+	add.w	%d0, %d1
+	move.l	(%a0)+, (%a1)+
+	move.w	%d1, (%a1)+
+	move.w	(%a0)+, (%a1)+
+	addq.l	#4, %a0
+	cmpi.b	#0x30, %d2
+	bcs.s	34f
+	move.w	%d7, (%a2)+
+	move.w	%d7, (%a2)+
+	addq.l	#4, %a0
+34:	cmpa.l	%d4, %a1
+	bcs	1b
+	bra	sortie
 /* ------------------------------------------------------------------ liens de la table
    void crs_spr_liens(VDPSprite *t, u16 n) : entrée i -> i + 1, la dernière -> 0 (n >= 1) */
 	.globl	crs_spr_liens

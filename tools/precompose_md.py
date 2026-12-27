@@ -135,7 +135,8 @@ def main():
     if chaines and not os.path.isfile(prog_f):
         print('precompose_md : %s absent, pas de chaînes' % cfg.get('programme'))
         chaines = []
-    entrees = [cfg_f, __file__, prog_f, os.path.join(res, 'xsp_ref.bin'), os.path.join(res, 'xsp_frm.bin'),
+    effets_f = os.path.join(R, cfg['effets']) if cfg.get('effets') else None
+    entrees = [effets_f or cfg_f, cfg_f, __file__, prog_f, os.path.join(res, 'xsp_ref.bin'), os.path.join(res, 'xsp_frm.bin'),
                os.path.join(res, 'xsp_pcg.bin'), os.path.join(src, 'crs_spr_pal.h')] + releves
     if all(os.path.exists(f) for f in sorties) and \
             min(os.path.getmtime(f) for f in sorties) > max(os.path.getmtime(f) for f in entrees if os.path.exists(f)):
@@ -209,12 +210,33 @@ def main():
     cand.sort(key=lambda c: -c[0])
     mx = cfg.get('max_tuiles', 1 << 30)
     garde, tot = [], 0
+    # "effets" : liste d'images d'effets à regrouper, dans l'ordre d'intérêt, "effets_max_tuiles" au plus ; affichées
+    # seulement avec un Mega-CD (crs_spr.c, pre_affiche)
+    te = 0
+    for l in open(effets_f) if effets_f else ():
+        if l.startswith('#'): continue
+        num, pal = map(int, l.split()[:2])
+        ps = pieces(ref, frm, num, pal)
+        c = compose(ps, pcg, ligne_de, pix) if ps else None
+        if c is None: continue
+        img, x0, y0, ligne = c
+        best = None
+        for oy in range(0, 8, 2):
+            for ox in range(0, 8, 2):
+                g, spr = couvre(img, ox, oy)
+                cout = (len(spr), sum((w * h + 3) // 4 for _, _, w, h in spr))
+                if best is None or cout < best[0]: best = (cout, ox, oy, g, spr)
+        _, ox, oy, g, spr = best
+        tu = sum(w * h for _, _, w, h in spr)
+        if te + tu > cfg['effets_max_tuiles']: break
+        te += tu
+        garde.append((0, num, pal, ligne, x0, y0, ox, oy, g, spr, len(ps), tu))
     for c in cand:
         if tot + c[11] > mx: continue
         garde.append(c); tot += c[11]
     variantes, sprites, data = [], [], bytearray()
     n0 = 0
-    for _, num, pal, ligne, x0, y0, ox, oy, g, spr, np_, _ in sorted(garde, key=lambda c: (c[1], c[2])):
+    for _, num, pal, ligne, x0, y0, ox, oy, g, spr, np_, _ in sorted(garde, key=lambda c: (not c[1] & 0x2000, c[1], c[2])):   # chaînes d'abord
         variantes.append((num, pal, ligne, len(sprites), len(spr)))
         n0 += np_
         for i, j, w, h in spr:
@@ -243,6 +265,7 @@ def main():
          '#define CRS_PRE_NVAR %d' % len(variantes),
          '#define CRS_PRE_NOBJ %d      /* variantes d\'objets (effets), hors chaînes */' % sum(1 for v in variantes if not v[0] & 0x2000),
          '#define CRS_PRE_NSPR %d' % len(sprites),
+         '#define CRS_PRE_NSPR_CH %d   /* dont chaînes, en tête */' % sum(v[4] for v in variantes if v[0] & 0x2000),
          '#define CRS_PRE_NTUILES %d' % (len(data) // 32), '',
          'static const u16 crs_pre_de[2048] = {']
     for k in range(0, 2048, 16):

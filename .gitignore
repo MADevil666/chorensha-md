@@ -15,6 +15,8 @@
 !/tools/**/*.bat
 !/tools/**/*.json
 !/tools/mdx/mdx2vgm.c
+# relevés de couples objet / palette (numéros seulement), lus par ajoute_couples.py
+!/tools/couples/*.txt
 /tools/ext/
 **/__pycache__/
 /tools/mdx/obj/
@@ -39,6 +41,9 @@
 /megadrive/proto/*
 !/megadrive/proto/build.bat
 !/megadrive/proto/lancer.bat
+!/megadrive/proto/rapide.sh
+!/megadrive/proto/sub/
+/megadrive/proto/sub/adr.ld
 !/megadrive/proto/src/
 !/megadrive/proto/res/
 /megadrive/proto/res/*
@@ -54,4 +59,5 @@
 /megadrive/proto/src/demo_morts.h
 /megadrive/proto/src/crs/plan_boss.h
 /megadrive/proto/src/crs/crs_carte.h
+/megadrive/proto/src/crs/sub_adr.h
 /megadrive/proto/src/crs/crs_pre_md.h

@@ -24,6 +24,7 @@
 #include "score.h"
 #include "intro.h"
 #include "crs/crs.h"
+#include "crs/cd.h"
 
 /* plus de sprites (logo du titre) pendant la préparation de la partie */
 static void logo_efface(void)
@@ -75,6 +76,7 @@ static void envoi_vint(void)
 	envoi = FALSE;
 }
 void crs_attend_envoi(void) { while (envoi); }
+bool crs_envoi_en_attente(void) { return envoi; }
 /* image prête : reste de SYS_doVBlankProcess (fondu de la musique, manette), hors interruption */
 static void envoie(void)
 {
@@ -94,6 +96,7 @@ int main(bool hardReset)
 	   la RAM ainsi libérée sert au cache des sprites (crs_spr.c) */
 	DMA_setBufferSize(DMA_BUFFER_SIZE_MIN);
 	VDP_setScreenWidth320();
+	cd_demarre();                                    /* deuxième processeur du Mega-CD, s'il y en a un (crs/cd.c) */
 	intro_sega();                                    /* logo SEGA et jingle (intro.c) ; rend l'écran coupé */
 	VDP_setPlaneSize(32, 64, TRUE);
 
@@ -168,7 +171,6 @@ int main(bool hardReset)
 			ancien = JOY_readJoypad(JOY_1);
 			continue;
 		}
-		crs_attend_envoi();                              /* attente non comptée */
 		if (crs_profil_actif) crs_profil[4] = crs_maintenant();
 		crs_spr_affiche();
 		decor_affiche();

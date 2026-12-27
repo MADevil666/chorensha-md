@@ -16,6 +16,8 @@
 #include "crs.h"
 #include "crs_spr_pal.h"
 #include "crs_pre_md.h"
+#include "cd_partage.h"
+#include "cd.h"
 #include "../texte.h"
 #include "../decor.h"
 
@@ -47,6 +49,10 @@ u16 crs_spr_attr[256] __attribute__((used));             /* (attributs X68000 >>
 VDPSprite *crs_spr_out __attribute__((used));
 VDPSprite *crs_spr_out_fin __attribute__((used));
 
+/* sprites de cette image préparés par le Mega-CD (cd.c, sub/prep.s) ; NULL : tout se fait ici */
+CdPrep *crs_prep;
+u16 crs_spr_emet_prep(const u16 *place, u16 n, const u16 *flux);
+u16 crs_spr_emet_prep_spr(const u16 *pieces, u16 n);
 static u16 cacheBase, cacheN, cacheTotal;
 static u16 prio;                                /* 0x8000 en shadow/highlight (sinon assombris par le décor) */
 /* pendant un boss du plan A (crs_plan.c), PAL3 porte les vraies couleurs de sa palette X68000 : les sprites de cette
@@ -94,6 +100,25 @@ u32 crs_spr_compte[5] __attribute__((used));
 u32 crs_spr_sature[4] __attribute__((used));
 /* mesure de la file DMA (main.c) : motifs envoyés, transferts, chargements refusés faute de budget (cette image) */
 u16 crs_spr_envois, crs_spr_ndma, crs_spr_refus;
+u16 crs_spr_manque[2] __attribute__((used));    /* mesure : morceaux absents de l'écran, faute d'emplacement ; faute de temps d'envoi */
+
+/* Avance de l'affichage, avec un Mega-CD : crs_spr_affiche commence avant l'envoi de l'image d'avant (« en attente »,
+   main.c), pour absorber les pics (vague qui arrive, beaucoup de motifs à charger). La table des sprites est alors double,
+   et les motifs peuvent partir en VRAM une trame trop tôt : jamais sur un emplacement que l'image en attente montre (vu à
+   l'image d'avant), et sans dépasser ce qu'un retour de trame peut envoyer. */
+static VDPSprite *table = vdpSpriteCache;
+VDPSprite *crs_spr_table __attribute__((used)); /* contrôle : dernière table complète */
+#define TOT_OCTETS      3600
+#define TOT_DMA         32              /* transferts (file de SGDK : 80) */
+static void file_dma(void *src, u16 vram, u16 mots)
+{
+	if (crs_envoi_en_attente() && (DMA_getQueueTransferSize() + (mots << 1) > TOT_OCTETS || DMA_getQueueSize() > TOT_DMA)) crs_attend_envoi();
+	/* la file est vidée par l'interruption du retour de trame */
+	u16 sr;
+	__asm__ volatile ("move.w %%sr,%0\n\tmove.w #0x2700,%%sr" : "=d"(sr) : : "cc", "memory");
+	DMA_queueDma(DMA_VRAM, src, vram, mots, 2);
+	__asm__ volatile ("move.w %0,%%sr" : : "d"(sr) : "cc", "memory");
+}
 
 extern u8 crs_spr_quadDe[256], crs_spr_blocDe[256];
 
@@ -101,26 +126,35 @@ extern u8 crs_spr_quadDe[256], crs_spr_blocDe[256];
    de la VRAM) ; par emplacement, sprite pré-composé + 1 qui l'occupe (0 : autre chose). Un sprite occupe n
    emplacements consécutifs ; dès que l'un d'eux est repris, le sprite entier est oublié. */
 extern const u8 crs_pre_tuiles[];
-static u8 *preSlot;                     /* CRS_PRE_NSPR octets, dans le tas (RAM très juste : crs_spr_init) */
+static u8 *preSlot;                     /* CRS_PRE_NSPR_CH octets (chaînes), dans le tas (RAM très juste : crs_spr_init) */
+/* effets : seulement avec un Mega-CD ; leur table prend alors un tampon de la logique, inutile ici */
+#define PRE_SLOT_E      ((u8 *)crs_spre_tampon)
+_Static_assert(CRS_PRE_NSPR - CRS_PRE_NSPR_CH <= (CRS_SPRE_MAX + 1) * sizeof(CrsSprite), "effets_max_tuiles trop grand");
+static inline u8 *pre_slot(u16 id) { return id < CRS_PRE_NSPR_CH ? preSlot + id : PRE_SLOT_E + (id - CRS_PRE_NSPR_CH); }
 static u16 preDe[256];
 static u16 preSlots;                    /* emplacements tenus par les sprites pré-composés */
 static bool preBloque;                  /* un chargement a échoué dans cette image : plus d'essai avant la suivante */
 static u16 preEnvois;                   /* emplacements chargés pour eux dans cette image */
-#define PRE_MAX         64              /* au plus, pour laisser le cache aux motifs du jeu */
+volatile u16 crs_pre_max __attribute__((used)) = 64;
+#define PRE_MAX         crs_pre_max              /* au plus, pour laisser le cache aux motifs du jeu */
 /* derniers sprites pré-composés chargés (id + 1) : une chaîne qui tourne change d'image presque à chaque image ;
    ses anciennes images, plus affichées, sont réutilisées en premier au lieu de chasser les motifs du jeu */
 #define PRE_RECENTS     8
 static u16 preRecents[PRE_RECENTS];
 static u16 preRi;
-#define PRE_ENVOIS      12              /* par image (48 tuiles, ~7 lignes de DMA) : la DMA arrête le 68000 */
+volatile u16 crs_pre_envois_e __attribute__((used)) = 24; /* effets, avec un Mega-CD */
+static bool preEffets;                  /* pre_affiche en cours */
+volatile u16 crs_pre_envois __attribute__((used)) = 12;    /* (réglé sous émulateur) */
+#define PRE_ENVOIS      crs_pre_envois              /* par image (48 tuiles, ~7 lignes de DMA) : la DMA arrête le 68000 */
 static void pre_oublie(u16 s)
 {
 	u16 id = preDe[s];
 	if (!id) return;
 	id--;
-	u16 s0 = preSlot[id] - 1, n = crs_pre_spr[id].n;
+	u8 *ps = pre_slot(id);
+	u16 s0 = *ps - 1, n = crs_pre_spr[id].n;
 	for (u16 j = 0; j < n; j++) preDe[s0 + j] = 0;
-	preSlot[id] = 0;
+	*ps = 0;
 	preSlots -= n;
 }
 /* mesure : sprites pré-composés affichés, objets affichés ainsi, chargements, refus */
@@ -133,6 +167,14 @@ u8 crs_spr_parts[12] __attribute__((used));
 u32 crs_spr_sature2[2] __attribute__((used));
 u16 crs_sans_seconde __attribute__((used));     /* tests (MAME) : 1 = pas de seconde chance */
 
+/* le Mega-CD ne répond plus (cd.c) : la logique d'ici va reprendre le tampon qui porte la table des effets */
+void crs_spr_oublie_effets(void)
+{
+	if (!CRS_PRE_NOBJ) return;
+	for (u16 s = 0; s < 256; s++) if (preDe[s] > CRS_PRE_NSPR_CH) pre_oublie(s);
+	memset(preRecents, 0, sizeof(preRecents));
+}
+
 void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 {
 	cacheBase = premiereTuile;
@@ -144,8 +186,9 @@ void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 	memset(crs_spr_slotDe, 0, 2 * NB_MOTIFS);
 	memset(crs_spr_quadDe, 0, sizeof(crs_spr_quadDe));
 	memset(crs_spr_blocDe, 0, sizeof(crs_spr_blocDe));
-	if (!preSlot) preSlot = MEM_alloc(CRS_PRE_NSPR);
-	memset(preSlot, 0, CRS_PRE_NSPR);
+	if (!preSlot) preSlot = MEM_alloc(CRS_PRE_NSPR_CH);
+	memset(preSlot, 0, CRS_PRE_NSPR_CH);
+	if (crs_cd) memset(PRE_SLOT_E, 0, CRS_PRE_NSPR - CRS_PRE_NSPR_CH);
 	memset(preDe, 0, sizeof(preDe));
 	memset(preRecents, 0, sizeof(preRecents));
 	preSlots = 0;
@@ -161,6 +204,9 @@ void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 	PAL_setPalette(PAL0, crs_spr_ligne0, DMA);
 	PAL_setPalette(PAL1, crs_spr_ligne1, DMA);
 }
+
+/* place pour une conversion à la volée : l'image en attente a peut-être encore les siennes à envoyer */
+static u8 *tampon_conv(void) { crs_attend_envoi(); return tampon[nConv++]; }
 
 /* met le motif (avec la palette) dans l'emplacement s du cache, envoi par DMA */
 static void charge_dans(u16 s, u16 motif, u16 pal, u16 conv)
@@ -186,12 +232,12 @@ static void charge_dans(u16 s, u16 motif, u16 pal, u16 conv)
 		/* couple non relevé : conversion des couleurs à la volée */
 		const u8 *p = crs_xsp_pcg + ((u32)motif << 7);
 		const u8 *t = crs_spr_conv[pal];
-		u8 *d = tampon[nConv++];
+		u8 *d = tampon_conv();
 		crs_spr_compte[2]++;
 		for (u16 k = 0; k < 128; k++) d[k] = t[p[k]];
 		src = d;
 	}
-	DMA_queueDma(DMA_VRAM, (void *)src, (cacheBase + s * 4) * 32, 64, 2);
+	file_dma((void *)src, (cacheBase + s * 4) * 32, 64);
 	nEnvois++;
 	nDma++;
 }
@@ -203,26 +249,43 @@ static u16 victime_age(u16 n, bool strict);
 static u16 victime(u16 n) { return victime_age(n, FALSE); }
 /* strict : seulement des emplacements inutilisés depuis plus de 8 images (effets pré-composés : ne chassent
    jamais un motif affiché récemment) */
+u16 crs_sans_reste __attribute__((used));       /* tests : 1 = renoncer après 24 départs */
 static u16 victime_age(u16 n, bool strict)
 {
-	u16 s = aiguille, secours = 0xFFFF;
-	for (u16 k = cacheN < 24 ? cacheN : 24; k; k--)
+	u16 s = aiguille, secours = 0xFFFF, img = crs_spr_image, dernier = cacheN - n;
+	/* 24 départs d'abord ; rien trouvé : le reste du cache avant de renoncer (le morceau manquerait à l'écran) */
+	s16 k = cacheN < 24 ? cacheN : 24, reste = strict || crs_sans_reste ? 0 : cacheN - k;
+	for (;; k--)
 	{
-		u16 age = crs_spr_image - crs_spr_vuA[s];
-		if (n > 1)
+		if (k <= 0)
 		{
-			if (s + n > cacheN) { s = 0; continue; }
-			for (u16 j = 1; j < n; j++)
-			{
-				u16 age2 = crs_spr_image - crs_spr_vuA[s + j];
-				if (age2 < age) age = age2;
-			}
+			if (secours != 0xFFFF || reste <= 0) break;
+			k += reste;
+			reste = 0;
+			if (k <= 0) break;
 		}
-		if (age > 8) { secours = s; break; }
-		if (age && secours == 0xFFFF && !strict) secours = s;
-		if (++s >= cacheN) s = 0;
+		if (s > dernier) { s = 0; if (n > 1) continue; }
+		/* du dernier emplacement au premier : un emplacement trop récent écarte d'un coup tous les départs qui le
+		   contiennent (les mêmes cases étaient relues n fois) */
+		const u16 *v = crs_spr_vuA + s + n;
+		u16 j = n;
+		while (j && (u16)(img - *--v) > 8) j--;
+		if (!j) { secours = s; break; }
+		if (secours == 0xFFFF && !strict)
+		{
+			/* à défaut : le premier départ dont aucun emplacement n'a servi à cette image */
+			u16 i = j;
+			v++;
+			while (i && *--v != img) i--;
+			if (!i) secours = s;
+			else j = i;
+		}
+		s += j;
+		k -= j - 1;
 	}
-	if (secours == 0xFFFF) { aiguille = s; crs_spr_compte[1]++; return 0xFFFF; }
+	if (s >= cacheN) s = 0;
+	if (secours == 0xFFFF) { aiguille = s; crs_spr_compte[1]++; if (!strict) crs_spr_manque[0]++; return 0xFFFF; }
+	for (u16 j = 0; j < n; j++) if ((u16)(crs_spr_image - crs_spr_vuA[secours + j]) == 1) { crs_attend_envoi(); break; }
 	s = secours + n;
 	aiguille = s >= cacheN ? 0 : s;
 	for (u16 j = 0; j < n; j++) pre_oublie(secours + j);
@@ -234,7 +297,7 @@ static u16 victime_age(u16 n, bool strict)
 s16 __attribute__((used, noinline)) crs_spr_charge(u16 motif, u16 pal)
 {
 	crs_spr_compte[0]++;
-	if (nEnvois >= MAX_ENVOIS || nDma >= MAX_DMA) { crs_spr_refus++; return -1; }
+	if (nEnvois >= MAX_ENVOIS || nDma >= MAX_DMA) { crs_spr_refus++; crs_spr_manque[1]++; return -1; }
 	u16 conv = conv_de(pal, motif);
 	if (conv == 0xFFFF && nConv >= MAX_CONV) return -1;
 	u16 s = victime(1);
@@ -247,7 +310,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge(u16 motif, u16 pal)
 s16 __attribute__((used, noinline)) crs_spr_charge2(u16 m1, u16 m2, u16 pal)
 {
 	crs_spr_compte[0] += 2;
-	if (nEnvois + 2 > MAX_ENVOIS || nDma + 2 > MAX_DMA) { crs_spr_refus++; return -1; }
+	if (nEnvois + 2 > MAX_ENVOIS || nDma + 2 > MAX_DMA) { crs_spr_refus++; crs_spr_manque[1]++; return -1; }
 	u16 c1 = conv_de(pal, m1), c2 = conv_de(pal, m2);
 	if (nConv + (c1 == 0xFFFF) + (c2 == 0xFFFF) > MAX_CONV) return -1;
 	u16 s = victime(2);
@@ -267,17 +330,19 @@ s16 __attribute__((used, noinline)) crs_spr_charge2(u16 m1, u16 m2, u16 pal)
    = desc sur le premier ; une case de crs_spr_quadDe = premier emplacement + 1. */
 u8 crs_spr_quadDe[256] __attribute__((used));
 u8 crs_spr_blocDe[256] __attribute__((used));
-extern const u8 crs_spr_conv_miroir[];
+extern const u8 crs_spr_conv_miroir[], crs_spr_conv_miroir_fin[];
 s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 {
 	u16 forme = desc >> 4, n = forme == 3 ? 4 : 2, w = forme == 2 ? 1 : 2, h = forme == 1 ? 1 : 2;
 	crs_spr_compte[0] += n;
 	u16 dma = h == 1 ? n : 2 * n;
-	if (nEnvois + n > MAX_ENVOIS || nDma + dma > MAX_DMA) { crs_spr_refus++; return -1; }
+	if (nEnvois + n > MAX_ENVOIS || nDma + dma > MAX_DMA) { crs_spr_refus++; crs_spr_manque[1]++; return -1; }
 	u16 c[4], besoin = 0;
 	for (u16 i = 0; i < n; i++) 
 	{
 		c[i] = conv_de((k[i] >> 11) & 15, k[i] & 0x7FF);
+		/* copie retournée absente de la ROM (tools/miroir_conv.py) : retournée ici */
+		if (((desc >> i) & 1) && c[i] < CONV_VRAIE && c[i] >= (u16)((u32)(crs_spr_conv_miroir_fin - crs_spr_conv_miroir) >> 7)) c[i] = 0xFFFF;
 		/* vraies couleurs, pièce retournée : pas en ROM, retournée ici */
 		besoin += c[i] == 0xFFFF || (c[i] == CONV_VRAIE && ((desc >> i) & 1));
 	}
@@ -305,7 +370,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 			   pixels de chaque ligne inversés) */
 			const u8 *p = crs_xsp_pcg + ((u32)(k[i] & 0x7FF) << 7);
 			const u8 *t = crs_spr_conv[(k[i] >> 11) & 15];
-			u8 *d = tampon[nConv++];
+			u8 *d = tampon_conv();
 			crs_spr_compte[2]++;
 			if (!ret) for (u16 j = 0; j < 128; j++) d[j] = t[p[j]];
 			else
@@ -322,11 +387,11 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 	u32 v = (u32)(cacheBase + s * 4) * 32;
 	for (u16 j = 0; j < w; j++)
 	{
-		if (h == 1) { DMA_queueDma(DMA_VRAM, (void *)src[j], v, 64, 2); v += 128; continue; }
+		if (h == 1) { file_dma((void *)src[j], v, 64); v += 128; continue; }
 		for (u16 col = 0; col < 2; col++, v += 128)
 		{
-			DMA_queueDma(DMA_VRAM, (void *)(src[2 * j] + col * 64), v, 32, 2);
-			DMA_queueDma(DMA_VRAM, (void *)(src[2 * j + 1] + col * 64), v + 64, 32, 2);
+			file_dma((void *)(src[2 * j] + col * 64), v, 32);
+			file_dma((void *)(src[2 * j + 1] + col * 64), v + 64, 32);
 		}
 	}
 	nEnvois += n;
@@ -407,7 +472,7 @@ static bool __attribute__((noinline)) pre_charge(u16 id)
 {
 	const CrsPreSpr *p = &crs_pre_spr[id];
 	u16 n = p->n;
-	if (preEnvois + n > PRE_ENVOIS || nEnvois + n > MAX_ENVOIS || nDma + 2 > MAX_DMA || preSlots + n > PRE_MAX)
+	if (preEnvois + n > (preEffets ? crs_pre_envois_e : PRE_ENVOIS) || nEnvois + n > MAX_ENVOIS || nDma + 2 > MAX_DMA || preSlots + n > PRE_MAX)
 	{
 		preBloque = TRUE;
 		return FALSE;
@@ -417,12 +482,12 @@ static bool __attribute__((noinline)) pre_charge(u16 id)
 	{
 		u16 r = preRecents[k];
 		if (!r) continue;
-		u16 s2 = preSlot[r - 1];
+		u16 s2 = *pre_slot(r - 1);
 		if (!s2) { preRecents[k] = 0; continue; }
 		u16 age = crs_spr_image - crs_spr_vuA[s2 - 1];
 		if (age > ageMax && crs_pre_spr[r - 1].n >= n) { ageMax = age; s = s2 - 1; kMeilleur = k; }
 	}
-	if (s != 0xFFFF) { pre_oublie(s); preRecents[kMeilleur] = 0; }
+	if (s != 0xFFFF) { if (ageMax == 1) crs_attend_envoi(); pre_oublie(s); preRecents[kMeilleur] = 0; }
 	else s = victime_age(n, TRUE);
 	if (s == 0xFFFF) { preBloque = TRUE; return FALSE; }
 	preRecents[preRi] = id + 1;
@@ -442,8 +507,8 @@ static bool __attribute__((noinline)) pre_charge(u16 id)
 		preDe[e] = id + 1;
 	}
 	preSlots += n;
-	preSlot[id] = s + 1;
-	DMA_queueDma(DMA_VRAM, (void *)(crs_pre_tuiles + ((u32)p->tuile << 5)), (cacheBase + s * 4) * 32, p->mots, 2);
+	*pre_slot(id) = s + 1;
+	file_dma((void *)(crs_pre_tuiles + ((u32)p->tuile << 5)), (cacheBase + s * 4) * 32, p->mots);
 	nEnvois += n;
 	preEnvois += n;
 	nDma += 2;                                      /* une de plus si la source franchit une limite de 128 Ko */
@@ -458,7 +523,7 @@ static bool __attribute__((noinline)) pre_objet(const CrsPreVar *v, const CrsObj
 	u16 ns = v->nspr;
 	VDPSprite *d = crs_spr_out;
 	if (d + ns > crs_spr_out_fin) return FALSE;
-	const u8 *ps = preSlot + v->spr0;
+	const u8 *ps = pre_slot(v->spr0);
 	/* tout ou rien : une explosion change d'image à chaque image du jeu, un chargement partiel serait perdu */
 	u16 besoin = 0;
 	for (u16 i = 0; i < ns; i++) if (!ps[i]) besoin += crs_pre_spr[v->spr0 + i].n;
@@ -468,7 +533,13 @@ static bool __attribute__((noinline)) pre_objet(const CrsPreVar *v, const CrsObj
 		   de ce même objet (il resterait sans emplacement, et vuA[-1] serait écrit : cacheTotal) */
 		for (u16 i = 0; i < ns; i++)
 			if (ps[i]) { u16 *va = crs_spr_vuA + ps[i] - 1; for (u16 j = crs_pre_spr[v->spr0 + i].n; j; j--) *va++ = crs_spr_image; }
-		if (preBloque || preEnvois + besoin > PRE_ENVOIS || nEnvois + besoin > MAX_ENVOIS || preSlots + besoin > PRE_MAX)
+		/* effets : seulement avec de l'avance (l'image d'avant pas encore envoyée) et sans avoir à l'attendre */
+		if (preEffets && !(crs_envoi_en_attente() && DMA_getQueueTransferSize() + (besoin << 7) <= TOT_OCTETS && DMA_getQueueSize() + ns <= TOT_DMA))
+		{
+			crs_pre_compte[3]++;
+			return FALSE;
+		}
+		if (preBloque || preEnvois + besoin > (preEffets ? crs_pre_envois_e : PRE_ENVOIS) || nEnvois + besoin > MAX_ENVOIS || preSlots + besoin > PRE_MAX)
 		{
 			crs_pre_compte[3]++;
 			return FALSE;
@@ -511,11 +582,39 @@ u32 crs_ch_compte[8] __attribute__((used));     /* mesure : chaînes vues, pré-
 static u16 chGain;                              /* sprites gagnés par les chaînes à cette image */
 #define CH_ACTIF        30                      /* images de chaînes pré-composées après une saturation */
 static u16 chActif;
+/* chaînes reconnues par le Mega-CD : les mêmes, à partir du choix de la variante */
+static void __attribute__((noinline)) ch_affiche_prep(void)
+{
+	chGain = 0;
+	const CdCh *c = crs_prep->ch;
+	for (u16 i = crs_prep->nChaines; i; i--, c++)
+	{
+		u16 num = 0x2000 | c->ta;
+		const CrsPreVar *v = crs_pre_var + c->k, *fin = crs_pre_var + CRS_PRE_NVAR;
+		while (v < fin && v->num == num && v->pal != c->pal) v++;
+		if (v >= fin || v->num != num) continue;
+		CrsObjet o = { c->x, c->y, num, 0 };
+		VDPSprite *d = crs_spr_out;
+		if (!pre_objet(v, &o)) continue;
+		chGain += c->n - (crs_spr_out - d);
+		u16 *p = crs_prep->spr[c->idx];
+		for (u16 j = c->n; j; j--, p += 5) *p = 0xFFFF;
+	}
+}
+/* tables des chaînes pour le Mega-CD (cd.c) : crs_pre_ch puis crs_pre_chp ; octets, 0 si elles ont changé de forme */
+u16 crs_spr_tables_ch(const void **ch, const void **chp)
+{
+	_Static_assert(!CRS_PRE_NCH || CRS_PRE_CH_NMAX == 8, "sub/sub.c, chaines");
+	if (CRS_PRE_NCH != 2 || crs_pre_ch_n[0] != 5 || crs_pre_ch_n[1] != 7) return 0;
+	*ch = crs_pre_ch; *chp = crs_pre_chp;
+	return sizeof(crs_pre_chp);
+}
 static void __attribute__((noinline)) ch_affiche(void)
 {
+	if (crs_prep) { ch_affiche_prep(); return; }
 	const CrsSprite *e = crs_spr_ptr;
 	chGain = 0;
-	for (const CrsCh *c = crs_ch_tampon; c < crs_ch_ptr; c++)
+	for (const CrsCh *c = crs_l_ch; c < crs_ch_ptr; c++)
 	{
 		s16 cx = c->x, cy = c->y;
 		/* pièces à 32 pixels au plus du centre : toutes hors de 0..271 (rien d'écrit) */
@@ -523,7 +622,7 @@ static void __attribute__((noinline)) ch_affiche(void)
 		u16 ta = c->ta;
 		u16 k = crs_pre_ch[ta];
 		if (k == 0xFFFF) continue;
-		CrsSprite *s0 = crs_spr_tampon + c->idx, *s = s0;
+		CrsSprite *s0 = crs_l_spr + c->idx, *s = s0;
 		if (s >= e) continue;
 		crs_ch_compte[0]++;
 		u16 n = crs_pre_ch_n[ta >> 8], at = s->attr, j;
@@ -550,28 +649,26 @@ static void __attribute__((noinline)) ch_affiche(void)
 	}
 }
 
-/* affiche les objets d'effets pré-composés et les retire de la liste ; renvoie le nombre d'objets restants */
-static u16 __attribute__((noinline)) pre_affiche(CrsObjet *o, u16 n)
+/* effets regroupés en gros sprites (préparés par le Mega-CD) : affichés ici, puis marqués vides (objet sans pièce) pour le
+   groupe des effets ; ceux qui n'ont pas de place en VRAM y restent en pièces. Un effet allégé est montré complet. */
+u16 crs_sans_effets __attribute__((used));      /* tests : 1 = tous en pièces */
+static void __attribute__((noinline)) pre_affiche(const CrsObjet *o, u16 n)
 {
-	CrsObjet *w = o;
-	for (; n; n--, o++)
+	crs_prep->vide = 0xFFFF;
+	preEffets = TRUE;
+	preBloque = FALSE;
+	for (u16 *place = crs_prep->objep; n; n--, o++, place++)
 	{
 		u16 num = o->numero & 0x1FFF;
-		if (!(num & 0x1800))
-		{
-			u16 k = crs_pre_de[num];
-			if (k != 0xFFFF)
-			{
-				u8 pal = (o->attr >> 8) & 15;
-				const CrsPreVar *v = crs_pre_var + k, *fin = crs_pre_var + CRS_PRE_NVAR;
-				while (v < fin && v->num == num && v->pal != pal) v++;
-				if (v < fin && v->num == num && pre_objet(v, o)) continue;
-			}
-		}
-		if (w != o) *w = *o;
-		w++;
+		if (num >= 2048) continue;
+		u16 k = crs_pre_de[num];
+		if (k == 0xFFFF) continue;
+		u8 pal = (o->attr >> 8) & 15;
+		const CrsPreVar *v = crs_pre_var + k, *fin = crs_pre_var + CRS_PRE_NVAR;
+		while (v < fin && v->num == num && v->pal != pal) v++;
+		if (v < fin && v->num == num && pre_objet(v, o)) *place = __builtin_offsetof(CdPrep, vide) - __builtin_offsetof(CdPrep, flux);
 	}
-	return w - crs_obje_tampon;
+	preEffets = FALSE;
 }
 
 void crs_plan_image(u16 nV);
@@ -579,20 +676,45 @@ extern u16 crs_plan_octets, crs_plan_octets_bord;
 
 /* affiche les éléments [a, b) de la liste « objets composés puis sprites simples » ; renvoie l'indice du
    premier élément qui n'a pas pu être affiché entièrement, ou 0xFFFF si tout est passé */
+/* objets préparés par le Mega-CD, sauf ceux qu'il a laissés (place $FFFF) ; compte comme crs_spr_emet_obj */
+static u16 emet_objets(const CrsObjet *obj, u16 n)
+{
+	if (!crs_prep) return crs_spr_emet_obj(obj, n);
+	const u16 *place = obj >= crs_l_obje ? crs_prep->objep + (obj - crs_l_obje) : crs_prep->objp + (obj - crs_l_obj);
+	u16 m = 0;
+	while (TRUE)
+	{
+		m += crs_spr_emet_prep(place + m, n - m, crs_prep->flux);
+		if (m >= n || place[m] != 0xFFFF || !crs_spr_emet_obj(obj + m, 1)) return m;
+		if (++m >= n) return m;
+	}
+}
+static u16 emet_sprites(const CrsSprite *spr, u16 n)
+{
+	if (!crs_prep) return crs_spr_emet_spr(spr, n);
+	const u16 *p;
+	if (spr >= crs_l_sprt) p = crs_prep->sprt[spr - crs_l_sprt];
+	else if (spr >= crs_l_spre) p = crs_prep->spre[spr - crs_l_spre];
+	else p = crs_prep->spr[spr - crs_l_spr];
+	return crs_spr_emet_prep_spr(p, n);
+}
+/* place d'un objet, déplacée avec lui dans la liste (tri du vaisseau, objets derrière un boss ; crs_plan.c) */
+static inline u16 place_de(u16 i) { return crs_prep ? crs_prep->objp[i] : 0; }
+static inline void place_met(u16 i, u16 v) { if (crs_prep) crs_prep->objp[i] = v; }
 static u16 plage(u16 a, u16 b, u16 nObj, const CrsObjet *obj, const CrsSprite *spr)
 {
 	if (a < nObj)
 	{
 		u16 e = b < nObj ? b : nObj;
 		if (crs_spr_out >= crs_spr_out_fin) return a;
-		u16 m = crs_spr_emet_obj(obj + a, e - a);
+		u16 m = emet_objets(obj + a, e - a);
 		if (m < e - a) return a + m;
 		a = e;
 	}
 	if (a < b)
 	{
 		if (crs_spr_out >= crs_spr_out_fin) return a;
-		u16 m = crs_spr_emet_spr(spr + (a - nObj), b - a);
+		u16 m = emet_sprites(spr + (a - nObj), b - a);
 		if (m < b - a) return a + m;
 	}
 	return 0xFFFF;
@@ -638,8 +760,12 @@ static u16 adaptCalme;
 u16 crs_adapt_ne[2] __attribute__((used));      /* mesure (crs_talons.s) : effets nés complets, allégés */
 const VDPSprite *crs_spr_supp;
 u16 crs_spr_nsupp;
+vu16 crs_sans_avance __attribute__((used));      /* tests : 1 = attendre l'envoi avant de commencer */
 void crs_spr_affiche(void)
 {
+	/* deuxième table : tampon de la logique, inutile ici quand le Mega-CD la calcule */
+	if (crs_prep && !crs_sans_avance) table = table == vdpSpriteCache ? (VDPSprite *)crs_spr_tampon : vdpSpriteCache;
+	else { crs_attend_envoi(); table = vdpSpriteCache; }
 	crs_spr_image++;
 	crs_spr_refus = 0;
 	preBloque = FALSE;
@@ -648,8 +774,8 @@ void crs_spr_affiche(void)
 	nDma = 0;
 	nConv = 0;
 	/* texte du jeu d'origine (couche texte du X68000, au-dessus de tout) : en tête de la table */
-	crs_spr_out = texte_sprites(vdpSpriteCache);
-	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES;
+	crs_spr_out = texte_sprites(table);
+	crs_spr_out_fin = table + MAX_SPRITES;
 	/* sprites Mega Drive tout faits (logo MD de l'écran titre, menu.c) */
 	for (u16 i = 0; i < crs_spr_nsupp && crs_spr_out < crs_spr_out_fin; i++) *crs_spr_out++ = crs_spr_supp[i];
 
@@ -676,10 +802,12 @@ void crs_spr_affiche(void)
 	   vaisseau, peu nombreux, par priorité décroissante. */
 	for (u16 i = 1; i < nV; i++)
 	{
-		CrsObjet o = crs_obj_tampon[i];
+		CrsObjet o = crs_l_obj[i];
+		u16 pl = place_de(i);
 		s16 j = i - 1;
-		while (j >= 0 && (crs_obj_tampon[j].attr & 0x3F) < (o.attr & 0x3F)) { crs_obj_tampon[j + 1] = crs_obj_tampon[j]; j--; }
-		crs_obj_tampon[j + 1] = o;
+		while (j >= 0 && (crs_l_obj[j].attr & 0x3F) < (o.attr & 0x3F)) { crs_l_obj[j + 1] = crs_l_obj[j]; place_met(j + 1, place_de(j)); j--; }
+		crs_l_obj[j + 1] = o;
+		place_met(j + 1, pl);
 	}
 	crs_plan_image(nV);                             /* boss final sur le plan A (crs_plan.c) */
 	/* tuiles du plan envoyées à cette image : autant de motifs en moins, pour tenir dans le retour de trame */
@@ -693,42 +821,44 @@ void crs_spr_affiche(void)
 	u16 nD = 0;
 	if (crs_plan_prio)
 		for (s16 i = nObj - 1; i >= (s16)nV; i--)
-			if ((crs_obj_tampon[i].attr & 0x3F) < crs_plan_prio)
+			if ((crs_l_obj[i].attr & 0x3F) < crs_plan_prio)
 			{
-				CrsObjet o = crs_obj_tampon[i];
+				CrsObjet o = crs_l_obj[i];
+				u16 pl = place_de(i);
 				u16 fin = nObj - 1 - nD;
-				for (u16 k = i; k < fin; k++) crs_obj_tampon[k] = crs_obj_tampon[k + 1];
-				crs_obj_tampon[fin] = o;
+				for (u16 k = i; k < fin; k++) { crs_l_obj[k] = crs_l_obj[k + 1]; place_met(k, place_de(k + 1)); }
+				crs_l_obj[fin] = o;
+				place_met(fin, pl);
 				nD++;
 			}
 	u16 reserve = nObj > nV ? besoinO : 0;
 	u16 reserveT = nT < RESERVE_T ? nT : RESERVE_T;
 	if (reserve < reserveT) reserve = reserveT;
-	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES - reserve;
+	crs_spr_out_fin = table + MAX_SPRITES - reserve;
 	bool ok = TRUE;
 	VDPSprite *m0 = crs_spr_out, *m1, *m2;
-	crs_spr_parts[0] = m0 - vdpSpriteCache;
+	crs_spr_parts[0] = m0 - table;
 	crs_spr_parts[6] = nObj; crs_spr_parts[7] = nS; crs_spr_parts[8] = nT; crs_spr_parts[9] = nE;
 	m1 = m2 = m0;
 	/* coupures du premier passage (0 : non ; 1 : sprites simples coupés, tirs du vaisseau pas affichés ;
 	   2 : tirs du vaisseau coupés) et où, pour la seconde chance */
 	u16 coupe = 0, cDebut = 0, cArret = 0, tDebut = 0, tArret = 0;
-	if (nV && !groupe(nV, 0, crs_obj_tampon, crs_spr_tampon, &rien)) { crs_spr_sature[0]++; ok = FALSE; m1 = m2 = crs_spr_out; }
+	if (nV && !groupe(nV, 0, crs_l_obj, crs_l_spr, &rien)) { crs_spr_sature[0]++; ok = FALSE; m1 = m2 = crs_spr_out; }
 	else
 	{
 		m1 = crs_spr_out;
 		/* chaînes pré-composées : au rang des sprites simples, juste avant eux */
 		chGain = 0;
-		if (CRS_PRE_NCH && chActif && crs_ch_ptr != crs_ch_tampon && crs_options.tourelles) ch_affiche();
-		if (nS && !groupe(0, nS, crs_obj_tampon, crs_spr_tampon, &rotation))
+		if (CRS_PRE_NCH && chActif && crs_ch_ptr != crs_l_ch && crs_options.tourelles) ch_affiche();
+		if (nS && !groupe(0, nS, crs_l_obj, crs_l_spr, &rotation))
 		{
 			crs_spr_sature[0]++; m2 = crs_spr_out;
 			coupe = 1; cDebut = gDebut; cArret = gArret;
 			crs_spr_out_fin += reserveT;
 			tArret = 0xFFFF;
-			if (nT) { groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT); tDebut = gDebut; tArret = gArret; }
+			if (nT) { groupe(0, nT, crs_l_obj, crs_l_sprt, &rotationT); tDebut = gDebut; tArret = gArret; }
 		}
-		else if ((m2 = crs_spr_out, nT) && !groupe(0, nT, crs_obj_tampon, crs_sprt_tampon, &rotationT))
+		else if ((m2 = crs_spr_out, nT) && !groupe(0, nT, crs_l_obj, crs_l_sprt, &rotationT))
 		{
 			crs_spr_sature[1]++;
 			coupe = 2; cDebut = gDebut; cArret = gArret;
@@ -736,17 +866,17 @@ void crs_spr_affiche(void)
 	}
 	u16 coupe1 = coupe;                             /* coupure au premier passage (chaînes, plus bas) */
 	crs_spr_parts[1] = m1 - m0; crs_spr_parts[2] = m2 - m1; crs_spr_parts[3] = crs_spr_out - m2;
-	crs_spr_out_fin = vdpSpriteCache + MAX_SPRITES;
+	crs_spr_out_fin = table + MAX_SPRITES;
 	VDPSprite *m3 = crs_spr_out;
 	if (ok && nObj > nV)
 	{
 		VDPSprite *debutO = crs_spr_out;
 		u16 nF = nObj - nV - nD;
-		bool tout = !nF || groupe(nF, 0, crs_obj_tampon + nV, crs_spr_tampon, &rotationO);
+		bool tout = !nF || groupe(nF, 0, crs_l_obj + nV, crs_l_spr, &rotationO);
 		if (tout && nD)
 		{
 			VDPSprite *dd = crs_spr_out;
-			tout = groupe(nD, 0, crs_obj_tampon + nV + nF, crs_spr_tampon, &rotationD);
+			tout = groupe(nD, 0, crs_l_obj + nV + nF, crs_l_spr, &rotationD);
 			for (; dd < crs_spr_out; dd++) dd->attribut &= 0x7FFF;
 		}
 		u16 pris = crs_spr_out - debutO;
@@ -754,43 +884,37 @@ void crs_spr_affiche(void)
 		else besoinO = pris < RESERVE_O ? pris : RESERVE_O;
 		ok = tout;
 	}
-	if (CRS_PRE_NOBJ && ok && nObjE)
-	{
-		/* effets pré-composés d'abord : peu de sprites pour beaucoup de pièces */
-		u16 reste = pre_affiche(crs_obje_tampon, nObjE);
-		nE -= nObjE - reste;
-		nObjE = reste;
-	}
 	/* seconde chance : la place que les objets n'ont pas prise revient d'abord aux tirs ennemis coupés, puis aux
 	   tirs du vaisseau, avant les effets (explosions) */
 	if (crs_sans_seconde) coupe = 0;
 	if (ok && coupe == 1)
 	{
-		if (reprise(0, nS, crs_obj_tampon, crs_spr_tampon, cDebut, cArret))
+		if (reprise(0, nS, crs_l_obj, crs_l_spr, cDebut, cArret))
 		{
 			crs_spr_sature2[0]++;
 			coupe = 0;
-			if (tArret != 0xFFFF && !reprise(0, nT, crs_obj_tampon, crs_sprt_tampon, tDebut, tArret)) ok = FALSE;
+			if (tArret != 0xFFFF && !reprise(0, nT, crs_l_obj, crs_l_sprt, tDebut, tArret)) ok = FALSE;
 		}
 		else ok = FALSE;
 	}
 	else if (ok && coupe == 2)
 	{
-		if (reprise(0, nT, crs_obj_tampon, crs_sprt_tampon, cDebut, cArret)) crs_spr_sature2[1]++;
+		if (reprise(0, nT, crs_l_obj, crs_l_sprt, cDebut, cArret)) crs_spr_sature2[1]++;
 		else ok = FALSE;
 	}
 	VDPSprite *m4 = crs_spr_out;
-	if (ok && nE && !groupe(nObjE, nE - nObjE, crs_obje_tampon, crs_spre_tampon, &rotationE)) crs_spr_sature[2]++;
+	if (CRS_PRE_NOBJ && crs_prep && ok && nObjE && !crs_sans_effets) pre_affiche(crs_l_obje, nObjE);
+	if (ok && nE && !groupe(nObjE, nE - nObjE, crs_l_obje, crs_l_spre, &rotationE)) crs_spr_sature[2]++;
 	crs_spr_parts[4] = m4 - m3; crs_spr_parts[5] = crs_spr_out - m4;
 	/* chaînes : seulement quand la table sature (ou saturerait sans elles) ; elles coûtent plus de temps qu'elles
 	   n'en font gagner, leur intérêt est de libérer des sprites */
-	if (coupe1 || crs_spr_out + chGain >= vdpSpriteCache + MAX_SPRITES - 2) chActif = CH_ACTIF;
+	if (coupe1 || crs_spr_out + chGain >= table + MAX_SPRITES - 2) chActif = CH_ACTIF;
 	else if (chActif) chActif--;
 	if (crs_adapt)
 	{
 		/* EFFECTS AUTO : les prochains effets naissent allégés dès que la table approche de sa limite, et de nouveau
 		   complets après ADAPT_CALME images tranquilles */
-		u16 pris = crs_spr_out - vdpSpriteCache;
+		u16 pris = crs_spr_out - table;
 		if (pris >= crs_adapt_haut) { crs_adapt_leger = 0x8000; adaptCalme = crs_adapt_calme; }
 		else if (pris >= crs_adapt_bas) adaptCalme = crs_adapt_calme;
 		else if (adaptCalme) adaptCalme--;
@@ -800,10 +924,10 @@ void crs_spr_affiche(void)
 	if (crs_profil_actif) crs_profil[6] = crs_maintenant();
 
 	/* liens de la table des sprites */
-	u16 nSpr = crs_spr_out - vdpSpriteCache;
+	u16 nSpr = crs_spr_out - table;
 	crs_spr_compte[3] += n;
 	crs_spr_compte[4] += nSpr;
-	VDPSprite *d = vdpSpriteCache;
+	VDPSprite *d = table;
 	if (nSpr == 0)
 	{
 		d->y = 0; d->size_link = 0; d->attribut = 0; d->x = 0;
@@ -811,8 +935,10 @@ void crs_spr_affiche(void)
 	}
 	else if (crs_spr_sh) crs_spr_liens_sh(d, nSpr);
 	else crs_spr_liens(d, nSpr);
-	VDP_updateSprites(nSpr, DMA_QUEUE);
 	crs_spr_envois = nEnvois; crs_spr_ndma = nDma;
+	crs_spr_table = table;
 	crs_table_pret = crs_spr_image;                 /* table complète (relevés MAME : -Table) */
 	if (crs_profil_actif) crs_profil[7] = crs_maintenant();
+	crs_attend_envoi();
+	DMA_queueDma(DMA_VRAM, table, VDP_SPRITE_TABLE, nSpr << 2, 2);
 }

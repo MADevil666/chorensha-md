@@ -246,7 +246,7 @@ void texte_libere(u16 t0, u16 t1)
 
 VDPSprite *texte_sprites(VDPSprite *out)
 {
-	if (sale) decoupe();
+	if (sale) { crs_attend_envoi(); decoupe(); }    /* tuiles écrites directement en VRAM */
 	for (u16 i = 0; i < nSegs; i++)
 	{
 		Segment *g = &segs[i];

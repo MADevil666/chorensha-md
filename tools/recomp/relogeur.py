@@ -15,6 +15,7 @@ Principe :
 Usage :
   python -I relogeur.py prepare <config.json>                 (avant compilation)
   python -I relogeur.py patch   <config.json> <rom.bin> <symbol.txt>   (après compilation)
+  python -I relogeur.py sub     <config.json> <sub.sym> <sortie.bin>   (deuxième processeur du Mega-CD : sub/mk.py)
 """
 import bisect
 import json
@@ -339,7 +340,13 @@ class Projet:
             img = bytearray(f - d)
             img[0x61ffc - d:0x61ffc - d + n1] = dirs
             img[len(img) - n2:] = bout
-            open(os.path.join(res, "replay_zone.bin"), "wb").write(img)
+            # seuls le début (directions) et la fin (boutons, lus à rebours) servent : le vide entre les deux n'est pas mis
+            # en ROM (les écritures de l'enregistrement, en jeu, n'ont pas d'effet sur la ROM)
+            k = rp["garde"]
+            if n1 + 256 > k or n2 + 256 > k or any(img[k:len(img) - k]):
+                raise SystemExit("replay : « garde » trop petit")
+            open(os.path.join(res, "replay_zone.bin"), "wb").write(img[:k])
+            open(os.path.join(res, "replay_fin.bin"), "wb").write(img[len(img) - k:])
             replay_l = [f"#define CRS_REPLAY_N1 {n1}", f"#define CRS_REPLAY_N2 {n2}",
                         f"#define CRS_REPLAY_TAILLE 0x{f - d:X}",
                         "#define CRS_REPLAY_REGLAGES { " + ", ".join(f"0x{b:02X}" for b in rep[:14]) + " }", ""]
@@ -375,7 +382,65 @@ class Projet:
                 L.append(f"#define CRS_F_{nom} 0x{a:X}")
         L += ["", "#endif", ""]
         open(os.path.join(src, "crs_carte.h"), "w", encoding="utf-8").write("\n".join(L))
+        self.adresses_sub()
         self.rapport()
+
+    # ------------------------------------------------------------------ deuxième processeur (Mega-CD, sub/)
+    def adresses_sub(self):
+        """Place le code et les données d'origine dans la mémoire du deuxième processeur : sub/adr.ld, sub_adr.h"""
+        x, c = self.x, self.cfg["sub"]
+        k = self.cfg["replay"]["garde"]
+        ch = next(h(f) - h(d) for d, f, n in self.cfg["zones"] if n == "crs_chemins")
+        a, L = h(c["debut"]), []
+        for nom, taille in (("crs_texte", x.text_size), ("crs_donnees", x.data_size), ("crs_ram_init", self.ram_taille),
+                            ("crs_chemins", ch), ("crs_replay_zone", k), ("crs_replay_fin", k), ("sub_reloc", c["reloc_max"])):
+            a = (a + 3) & ~3
+            if nom == "crs_replay_zone":
+                a += 1                                      # adresse impaire, comme l'original ($061ffb)
+            L.append((nom, a, taille))
+            a += taille
+        if a > h(c["fin"]):
+            raise SystemExit(f"mémoire du Mega-CD : {a - h(c['fin'])} octets de trop")
+        self.ecrit_si(self.p(c["ld"]), "".join(f"{n} = 0x{v:X};\n" for n, v, t in L))
+        self.ecrit_si(self.p(c["entete"]), "/* Généré par tools/recomp/relogeur.py : ne pas modifier. */\n" + "".join(
+            f"#define SUB_{n.upper()} 0x{v:X}UL\n#define SUB_{n.upper()}_N 0x{t:X}UL\n" for n, v, t in L))
+        print(f"deuxième processeur : code et données d'origine jusqu'à {a:#x}")
+
+    @staticmethod
+    def ecrit_si(chemin, texte):
+        if not (os.path.exists(chemin) and open(chemin, encoding="utf-8").read() == texte):
+            open(chemin, "w", encoding="utf-8", newline="\n").write(texte)
+
+    def reloge_sub(self, sym_path, sortie):
+        """Table des adresses à recalculer par le deuxième processeur (sub/sub.c, reloge) à partir des images de la ROM déjà
+        relogées pour le principal : groupes [type, (valeur sur 4 octets si type 4), écarts..., 0] ; type 1, 2, 3 = adresse
+        dans crs_texte, crs_donnees, crs_ram (écart constant entre les deux processeurs), 4 = même valeur partout ; écarts en
+        mots depuis la position précédente (1 octet ; 255 = 3 octets suivent). Fin : type 0."""
+        self.analyse()
+        self.placement()
+        syms = self.lit_symboles(sym_path)
+        G = {}
+        reg = {"T": syms["crs_texte"], "D": syms["crs_donnees"], "R": syms["crs_ram_init"]}
+        for r, o, v, cat in self.corrections(syms, syms["crs_ram"]):
+            G.setdefault((1, 0) if cat == "T" else (2, 0) if cat == "D" else (3, 0) if cat == "R" else (4, v), []).append(reg[r] + o)
+        out = bytearray()
+        for (t, v), P in sorted(G.items()):
+            out.append(t)
+            if t == 4:
+                out += struct.pack(">I", v)
+            a = syms["crs_texte"] - 2
+            for q in sorted(P):
+                e = q - a
+                if e <= 0 or e & 1:
+                    raise SystemExit(f"position de relocation impaire ou en double : {q:#x}")
+                out += bytes([e >> 1]) if e >> 1 < 255 else b"\xff" + struct.pack(">I", e >> 1)[1:]
+                a = q
+            out.append(0)
+        out.append(0)
+        if len(out) > self.cfg["sub"]["reloc_max"]:
+            raise SystemExit(f"table des relocations du Mega-CD : {len(out)} octets, reloc_max trop petit")
+        open(sortie, "wb").write(out)
+        print(f"deuxième processeur : {sum(map(len, G.values()))} relocations, {len(G)} groupes, {len(out)} octets")
 
     def rapport(self):
         x = self.x
@@ -395,116 +460,133 @@ class Projet:
             print("ERREUR :", e)
 
     # ------------------------------------------------------------------ correctifs après édition de liens
-    def patch(self, rom_path, sym_path):
-        self.analyse()
-        self.placement()
-        x = self.x
-        donnees, ram, pointeurs = self.images()
+    @staticmethod
+    def lit_symboles(chemin):
         syms = {}
-        for l in open(sym_path):
+        for l in open(chemin):
             p = l.split()
             if len(p) >= 3:
                 syms[p[2]] = int(p[0], 16) & 0xFFFFFF
+        return syms
+
+    def corrections(self, syms, A_RAM):
+        """Toutes les adresses à écrire : (région T texte / D données / R image de crs_ram, position, valeur, catégorie de
+        la valeur : T, D, R ou A). syms : symboles du processeur visé ; A_RAM : adresse de crs_ram pour lui."""
+        x = self.x
+        donnees, ram, pointeurs = self.images()
 
         def sym(n):
             if n not in syms:
-                raise SystemExit(f"symbole introuvable dans symbol.txt : {n}")
+                raise SystemExit(f"symbole introuvable : {n}")
             return syms[n]
-        rom = bytearray(open(rom_path, "rb").read())
-        A_TEXTE, A_DONNEES = sym("crs_texte"), sym("crs_donnees")
-        A_RAMINIT, A_RAM = sym("crs_ram_init"), sym("crs_ram") | 0xFF000000
-        A_INCONNU = sym("crs_t_inconnu")
-        for nom, a, img in (("crs_texte", A_TEXTE, x.text), ("crs_donnees", A_DONNEES, donnees),
-                            ("crs_ram_init", A_RAMINIT, ram)):
-            if rom[a:a + len(img)] != img:
-                raise SystemExit(f"{nom} dans la ROM ne correspond pas à l'image préparée (relancer prepare)")
+        A_TEXTE, A_DONNEES, A_INCONNU = sym("crs_texte"), sym("crs_donnees"), sym("crs_t_inconnu")
         talons = {a: sym(n) for a, n in self.talons.items()}
         zones = [(d, f, sym(n)) for d, f, n in self.zones_sym]
 
         def remap(t):
             for d, f, a in zones:
                 if d <= t < f:
-                    return a + (t - d)
+                    return a + (t - d), "A"
             i = self.dans_bloc_ram(t)
             if i is not None:
                 d, f, o = self.blocs_ram_off[i]
-                return A_RAM + o + (t - d)
+                return A_RAM + o + (t - d), "R"
             if t in talons:
-                return talons[t]
+                return talons[t], "A"
             s = x.section(t)
             if s == "text":
                 if t in self.fin_de and t not in self.K:
-                    return A_INCONNU
-                return A_TEXTE + t
+                    return A_INCONNU, "A"
+                return A_TEXTE + t, "T"
             o = self.ram_off(t)
             if o is not None:
-                return A_RAM + o
+                return A_RAM + o, "R"
             if s == "data":
-                return A_DONNEES + (t - x.text_size)
+                return A_DONNEES + (t - x.text_size), "D"
             return None
+        C = {}
 
-        n = 0
-
-        def ecrit(adr_rom, t, ou):
-            nonlocal n
+        def ecrit(region, off, t, ou):
             v = remap(t)
             if v is None:
                 raise SystemExit(f"{ou} : cible D_{t:06x} non placée")
-            struct.pack_into(">I", rom, adr_rom, v & 0xFFFFFFFF)
-            n += 1
+            C[region, off] = v
         for d, fb in self.zones:
             if self.dans_bloc_ram(d) is not None:
                 continue
             for a in range(d, fb):
                 if a in self.relocs:
-                    ecrit(A_TEXTE + a, self.relocs[a], f"code {a:06x}")
+                    ecrit("T", a, self.relocs[a], f"code {a:06x}")
         for t, e in self.vars.items():
             if x.section(t) != "data":
                 continue
             for a in range(t, min(t + e, x.bss_start)):
                 if a in self.relocs:
-                    ecrit(A_DONNEES + a - x.text_size, self.cible_donnees.get(a, self.relocs[a]), f"données {a:06x}")
+                    ecrit("D", a - x.text_size, self.cible_donnees.get(a, self.relocs[a]), f"données {a:06x}")
         for pos, t in pointeurs:
-            ecrit(A_RAMINIT + pos, t, f"crs_ram+{pos:#x}")
+            ecrit("R", pos, t, f"crs_ram+{pos:#x}")
         # appels redirigés un par un : {adresse de retour du jsr abs.l : symbole} (ex. sprites d'une
         # catégorie d'effets -> talon filtré) ; l'appel doit viser un talon (même fonction remplacée)
         for r, nom in self.cfg.get("appels_talons", {}).items():
             r = h(r)
             if x.text[r - 6:r - 4] != b"\x4e\xb9" or self.relocs.get(r - 4) not in talons:
                 raise SystemExit(f"appels_talons : {r:06x} n'est pas le retour d'un jsr abs.l vers un talon")
-            struct.pack_into(">I", rom, A_TEXTE + r - 4, sym(nom))
-            n += 1
+            C["T", r - 4] = sym(nom), "A"
         # appels redirigés vers une routine Mega Drive qui complète l'originale : {adresse de retour du jsr abs.l :
         # [routine d'origine appelée, symbole]}
         for r, (cible, nom) in self.cfg.get("appels_detournes", {}).items():
             r = h(r)
             if x.text[r - 6:r - 4] != b"\x4e\xb9" or self.relocs.get(r - 4) != h(cible):
                 raise SystemExit(f"appels_detournes : {r:06x} n'est pas le retour d'un jsr abs.l vers {cible}")
-            struct.pack_into(">I", rom, A_TEXTE + r - 4, sym(nom))
-            n += 1
+            C["T", r - 4] = sym(nom), "A"
         # tests remplacés : {adresse d'un tst.w D_x.l : [x, symbole]} -> jsr symbole.l (même taille), qui rend les
         # indicateurs du test et ne change aucun registre
         for a, (var, nom) in self.cfg.get("tests_detournes", {}).items():
             a = h(a)
             if x.text[a:a + 2] != b"\x4a\x79" or self.relocs.get(a + 2) != h(var):
                 raise SystemExit(f"tests_detournes : {a:06x} n'est pas un tst.w D_{var}.l")
-            struct.pack_into(">HI", rom, A_TEXTE + a, 0x4EB9, sym(nom))
-            n += 1
+            C["T", a + 2] = sym(nom), "A"
         # plages de code remplacées : {début : [fin, symbole]} -> jsr symbole.l ; jmp fin.l (la routine Mega Drive
         # fait tout le travail de la plage ; rien d'autre ne doit sauter à l'intérieur)
         for d, (fb, nom) in self.cfg.get("remplacements", {}).items():
             d, fb = h(d), h(fb)
             if fb - d < 12:
                 raise SystemExit(f"remplacements : {d:06x}..{fb:06x} trop court")
-            struct.pack_into(">HIHI", rom, A_TEXTE + d, 0x4EB9, sym(nom), 0x4EF9, A_TEXTE + fb)
-            n += 1
+            for o in range(d - 2, d + 12):
+                C.pop(("T", o), None)                       # adresses des instructions remplacées
+            C["T", d + 2] = sym(nom), "A"
+            C["T", d + 8] = A_TEXTE + fb, "T"
+        return [(r, o, v & 0xFFFFFFFF, c) for (r, o), (v, c) in C.items()]
+
+    def patch(self, rom_path, sym_path):
+        self.analyse()
+        self.placement()
+        x = self.x
+        donnees, ram, pointeurs = self.images()
+        syms = self.lit_symboles(sym_path)
+        rom = bytearray(open(rom_path, "rb").read())
+        A = {"T": syms["crs_texte"], "D": syms["crs_donnees"], "R": syms["crs_ram_init"]}
+        A_RAM = syms["crs_ram"] | 0xFF000000
+        for nom, a, img in (("crs_texte", A["T"], x.text), ("crs_donnees", A["D"], donnees),
+                            ("crs_ram_init", A["R"], ram)):
+            if rom[a:a + len(img)] != img:
+                raise SystemExit(f"{nom} dans la ROM ne correspond pas à l'image préparée (relancer prepare)")
+        # instructions remplacées (tests, plages) : codes, les mêmes pour les deux processeurs
+        for a in self.cfg.get("tests_detournes", {}):
+            struct.pack_into(">H", rom, A["T"] + h(a), 0x4EB9)
+        for d in self.cfg.get("remplacements", {}):
+            struct.pack_into(">H", rom, A["T"] + h(d), 0x4EB9)
+            struct.pack_into(">H", rom, A["T"] + h(d) + 6, 0x4EF9)
+        C = self.corrections(syms, A_RAM)
+        for r, o, v, c in C:
+            struct.pack_into(">I", rom, A[r] + o, v)
         # correctifs de valeurs (taille de la réserve d'objets, etc.) : [adresse, taille, valeur]
         for a, taille, v in self.cfg.get("correctifs", []):
             a, v = h(a), h(v)
             fmt = {1: ">B", 2: ">H", 4: ">I"}[taille]
-            struct.pack_into(fmt, rom, A_TEXTE + a, v)
+            struct.pack_into(fmt, rom, A["T"] + a, v)
         open(rom_path, "wb").write(rom)
-        print(f"relocations recalculées : {n} ; crs_texte @ {A_TEXTE:06X}, crs_donnees @ {A_DONNEES:06X}, "
+        print(f"relocations recalculées : {len(C)} ; crs_texte @ {A['T']:06X}, crs_donnees @ {A['D']:06X}, "
               f"crs_ram @ {A_RAM & 0xFFFFFF:06X} ({self.ram_taille} octets)")
         for e in self.erreurs:
             print("ERREUR :", e)
@@ -517,6 +599,8 @@ if __name__ == "__main__":
         pr.prepare()
     elif cmd == "patch":
         pr.patch(sys.argv[3], sys.argv[4])
+    elif cmd == "sub":
+        pr.reloge_sub(sys.argv[3], sys.argv[4])
     elif cmd == "analyse":
         pr.analyse(); pr.placement(); pr.rapport()
 

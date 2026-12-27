@@ -26,8 +26,23 @@ crs_ram_init:
 	.byte	0
 	.globl	crs_replay_zone
 crs_replay_zone:
-	.incbin	"res/crs/replay_zone.bin"
+	.incbin	"res/crs/replay_zone.bin"	/* début : directions */
 	.balign 2
+	.globl	crs_replay_fin
+crs_replay_fin:					/* fin : boutons, lus à rebours (adresse paire comme $0817fc) */
+	.incbin	"res/crs/replay_fin.bin"
+	.balign 2
+
+/* programme du deuxième processeur du Mega-CD (sub/mk.py) et table des adresses à y recalculer (relogeur.py sub) */
+	.globl	crs_sub_bin, crs_sub_bin_fin, crs_sub_reloc, crs_sub_reloc_fin
+crs_sub_bin:
+	.incbin	"res/crs/sub.bin"
+	.balign 2
+crs_sub_bin_fin:
+crs_sub_reloc:
+	.incbin	"res/crs/sub_reloc.bin"
+	.balign 2
+crs_sub_reloc_fin:
 
 /* données de la bibliothèque XSP construites par SZ2.X au chargement (tools/xsp_extrait.py) :
    motifs 16x16 (128 octets), objets composés (REF) et leurs pièces (FRM) */
@@ -59,6 +74,8 @@ crs_spr_conv_rom:
 	.globl	crs_spr_conv_miroir
 crs_spr_conv_miroir:
 	.incbin	"res/crs/spr_conv_miroir.bin"	/* motifs retournés : tools/miroir_conv.py */
+	.globl	crs_spr_conv_miroir_fin
+crs_spr_conv_miroir_fin:
 	.balign 2
 	.globl	crs_spr_index
 crs_spr_index:

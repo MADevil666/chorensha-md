@@ -33,13 +33,19 @@ The game's original 68000 code (`SZ2.X`) runs **as is** on the Mega Drive: it is
 redirected to stubs written for the Mega Drive (`megadrive/proto/src/crs`). The game logic is therefore
 the original's: the `DEMO.REP` demo replays identically.
 
+**With a Mega-CD** (Sega CD, Wondermega...), the same ROM runs the game logic on the Mega-CD's second 68000 while the
+Mega Drive draws the previous frame (`src/crs/cd.c`, `sub/`): no disc is needed and no BIOS code is used. Without one,
+everything runs on the Mega Drive as before.
+
 | Folder | Contents |
 |---|---|
 | `megadrive/proto/src` | Mega Drive code (SGDK): game loop, sprite rendering, background, sound, menus, intro |
+| `megadrive/proto/sub` | program of the Mega-CD's second processor (game logic, sprite preparation) |
 | `megadrive/proto/build.bat` | full build (`build.bat res` also regenerates images and background) |
 | `tools/` | converters (sprites, background, font, MDX music → XGM2, sound effects), relocator, disassembler |
 | `tools/mame/` | Lua scripts for MAME: captures on the original X68000 and on the Mega Drive ROM |
 | `tools/recomp/` | relocator, capture and comparison tools (objects identical to the X68000, frame by frame) |
+| `tools/gpgx/` | test scripts for the Genesis Plus GX libretro core (not included): same game with and without a Mega-CD, compared step by step |
 | `extraction/` | MAME captures of the original game (executed and written addresses), captured palettes |
 
 ## Requirements
@@ -65,7 +71,7 @@ Once the original game is in place:
    addresses, program loaded at `$065AE0` as during the demo) taken in MAME during gameplay, for instance with
    the debugger command `save ram.bin,0,100000`.
 4. **Converted patterns** (`spr_conv.bin`, `spr_index.bin`, `src/crs/crs_spr_pal.h` included): `tools/sprites_md.py`,
-   from a `tools/mame/tampons_md.lua` capture.
+   from a `tools/mame/tampons_md.lua` capture, then completed by `tools/ajoute_couples.py` with the lists in `tools/couples`.
 5. **Initial game state** (`extraction/trace_cpu/etat_boucle_jeu_demo.bin`, read by the relocator): SZ2.X data +
    bss sections at the start of the demo, saved in MAME by `tools/mame/etat_boucle_jeu.lua`.
 6. **Stage 3 paths** (`res/crs/chemins.bin`): tables computed at startup by the game's `F_015ee8` function,
@@ -93,7 +99,10 @@ Optional files, at the root (not in the repository):
   the end-of-stage bonus count; on stage 3 the front layer slides away and the far background stays), TURRETS (stage 5 turrets merged into fewer sprites: less flicker, about
   7 % slower there), SHADOW (background drawn with the VDP shadow mode: its dark tones, which normal Mega Drive
   levels turn to black, come back; about 1 % slower). Three gauges (NO FLICKER, SPEED, QUALITY: more green is better) show the effect of the
-  chosen settings.
+  chosen settings, with or without a Mega-CD.
+- Mega-CD: detected at power-on, `MEGA-CD` is then shown on the title screen. TURRETS is merged by default, and with
+  EFFECTS on AUTO, explosions are thinned out when the screen is full instead of flickering. Hold C at power-on to play
+  without it.
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
   (invincibility, starting stage, second loop, bullet and ship speed, boss only). To use the starting stage or the
   second loop, start the game with CONTINUE: START always begins at stage 1 of the first loop.
@@ -134,13 +143,19 @@ Le code 68000 d'origine du jeu (`SZ2.X`) tourne **tel quel** sur la Mega Drive :
 redirigés vers des « talons » écrits pour la Mega Drive (`megadrive/proto/src/crs`). La logique est donc
 celle de l'original : la démo `DEMO.REP` se rejoue à l'identique.
 
+**Avec un Mega-CD** (Wondermega...), la même ROM fait tourner la logique du jeu sur le deuxième 68000 du Mega-CD pendant
+que la Mega Drive affiche l'image d'avant (`src/crs/cd.c`, `sub/`) : aucun disque n'est nécessaire et aucun code du BIOS
+n'est utilisé. Sans Mega-CD, tout tourne sur la Mega Drive comme avant.
+
 | Dossier | Contenu |
 |---|---|
 | `megadrive/proto/src` | code Mega Drive (SGDK) : boucle du jeu, rendu des sprites, décor, son, menus, intro |
+| `megadrive/proto/sub` | programme du deuxième processeur du Mega-CD (logique du jeu, préparation des sprites) |
 | `megadrive/proto/build.bat` | compilation complète (`build.bat res` régénère aussi images et décor) |
 | `tools/` | conversions (sprites, décor, police, musiques MDX → XGM2, bruitages), relogeur, désassembleur |
 | `tools/mame/` | scripts Lua pour MAME : relevés sur le X68000 d'origine et sur la ROM Mega Drive |
 | `tools/recomp/` | relogeur, outils de relevé et de comparaison (objets identiques au X68000 image par image) |
+| `tools/gpgx/` | scripts de test pour le cœur libretro Genesis Plus GX (non fourni) : même partie avec et sans Mega-CD, comparée étape par étape |
 | `extraction/` | relevés MAME du jeu d'origine (adresses exécutées et écrites), palettes relevées |
 
 ## Prérequis
@@ -166,7 +181,7 @@ Une fois le jeu d'origine en place :
    (1 Mo, adresses absolues, programme chargé en `$065AE0` comme pendant la démo) prise sous MAME en cours de
    partie, par exemple avec la commande `save ram.bin,0,100000` du débogueur.
 4. **Motifs convertis** (`spr_conv.bin`, `spr_index.bin`, `src/crs/crs_spr_pal.h` fourni) : `tools/sprites_md.py`,
-   à partir d'un relevé `tools/mame/tampons_md.lua`.
+   à partir d'un relevé `tools/mame/tampons_md.lua`, puis complétés par `tools/ajoute_couples.py` avec les listes de `tools/couples`.
 5. **État initial du jeu** (`extraction/trace_cpu/etat_boucle_jeu_demo.bin`, lu par le relogeur) : sections
    données + bss de SZ2.X au début de la démo, sauvegardées sous MAME par `tools/mame/etat_boucle_jeu.lua`.
 6. **Chemins du stage 3** (`res/crs/chemins.bin`) : tables calculées au démarrage par la fonction `F_015ee8` du
@@ -194,7 +209,10 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
   décompte des bonus de fin de stage ; au stage 3, la couche avant glisse hors de l'écran et le fond reste), TURRETS (tourelles du stage 5 regroupées en moins de sprites : moins de
   clignotement, environ 7 % plus lent à cet endroit), SHADOW (décor affiché avec le mode shadow du VDP : ses tons
   sombres, que les niveaux normaux de la Mega Drive mettent au noir, reviennent ; environ 1 % plus lent). Trois jauges (NO FLICKER, SPEED, QUALITY : plus de vert,
-  c'est mieux) montrent l'effet des réglages choisis.
+  c'est mieux) montrent l'effet des réglages choisis, avec ou sans Mega-CD.
+- Mega-CD : détecté à l'allumage, `MEGA-CD` s'affiche alors à l'écran titre. TURRETS est regroupé par défaut et, avec
+  EFFECTS sur AUTO, les explosions sont éclaircies quand l'écran est plein au lieu de clignoter. Tenir C à l'allumage
+  pour jouer sans lui.
 - Sur l'écran titre, haut haut bas bas gauche droite gauche droite donne accès, dans CONFIGURE, au menu caché
   d'origine (invincibilité, stage de départ, deuxième tour, vitesse des tirs ennemis et du vaisseau, boss seul).
   Pour utiliser le stage de départ ou le deuxième tour, lancer la partie avec CONTINUE : START commence toujours au

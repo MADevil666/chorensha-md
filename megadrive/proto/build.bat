@@ -30,7 +30,7 @@ python -I "%PROJET%\tools\verifie_blocs.py" "%ICI%res\crs\xsp_ref.bin" "%ICI%res
 
 rem motifs convertis retournes (pieces retournees des blocs de sprites)
 python -I "%PROJET%\tools\reduit_md.py" "%ICI%res\crs\xsp_pcg.bin" "%ICI%res\crs\spr_conv.bin" "%ICI%res\crs\spr_index.bin" "%ICI%src\crs\crs_spr_pal.h" "%ICI%res\crs\xsp_frm.bin" "%ICI%res\crs" || exit /b 1
-python -I "%PROJET%\tools\miroir_conv.py" "%ICI%res\crs\spr_conv.bin" "%ICI%res\crs\spr_conv_miroir.bin" || exit /b 1
+python -I "%PROJET%\tools\miroir_conv.py" "%ICI%res\crs\spr_conv.bin" "%ICI%res\crs\spr_conv_miroir.bin" "%ICI%res\crs\spr_index.bin" "%ICI%res\crs\xsp_ref_md.bin" "%ICI%res\crs\xsp_frm_md.bin" || exit /b 1
 
 rem decor des boss du plan A, couche avant et fond reunis en une image (decor.c)
 python -I "%PROJET%\tools\decor_fusion_md.py" "%ICI%res\bg_chips.png" "%ICI%res\bg_end.png" "%ICI%res\map_bg0.bin" "%ICI%res\map_bg1.bin" "%ICI%src\decor_pal.h" "%PROJET%\original\x68000\extrait\CRS68K\assets_tgz\XSP_DAT" "%ICI%src\decor_fusion.h" || exit /b 1
@@ -44,6 +44,9 @@ python -I "%PROJET%\tools\precompose_md.py" "%PROJET%\tools\recomp\config_proto.
 rem logo MD de l'ecran titre (menu.c)
 python -I "%PROJET%\tools\logo_md.py" "%PROJET%\logo-md.webp" "%ICI%src\logo_md.h" || exit /b 1
 python -I "%PROJET%\tools\intro_md.py" "%PROJET%\Astal_[OST]_(SEGA_SATURN)_-_SEGA_Logo_Intro_(Japanese_Ver.).wav" "%ICI%res" "%ICI%src" "%PROJET%\maxresdefault.jpg" || exit /b 1
+
+rem programme du deuxieme processeur du Mega-CD
+python -I "%ICI%sub\mk.py" || exit /b 1
 
 rem les .bin inclus par .incbin ne sont pas suivis par make : on force le reassemblage
 if exist "%ICI%out\src\crs\crs_bin.o" del "%ICI%out\src\crs\crs_bin.o"

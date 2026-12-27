@@ -39,6 +39,8 @@ typedef struct { u16 numero, miroir; s16 dx, dy; } PlanComp;
 typedef struct { u16 jeu; s16 minx8, miny8; u16 cols, rows; const u16 *carte; u16 nComp; const PlanComp *comp; } PlanImage;
 #include "plan_boss.h"
 
+#include "cd_partage.h"
+extern CdPrep *crs_prep;
 u16 crs_spr_emprunte(u16 n);
 void crs_spr_rend(void);
 
@@ -385,7 +387,7 @@ static void cache(void)
 /* composants d'une image trouvés dans les demandes [nV, n), le premier étant l'objet i0 : leurs indices dans idx */
 static bool reconnait(const PlanImage *im, u16 nV, u16 n, u16 i0, u16 *idx)
 {
-	const CrsObjet *o0 = &crs_obj_tampon[i0];
+	const CrsObjet *o0 = &crs_l_obj[i0];
 	idx[0] = i0;
 	for (u16 c = 1; c < im->nComp; c++)
 	{
@@ -393,7 +395,7 @@ static bool reconnait(const PlanImage *im, u16 nV, u16 n, u16 i0, u16 *idx)
 		u16 i;
 		for (i = nV; i < n; i++)
 		{
-			const CrsObjet *o = &crs_obj_tampon[i];
+			const CrsObjet *o = &crs_l_obj[i];
 			if ((o->numero & 0x1FFF) != k->numero || (o->attr & 0xC000) != k->miroir) continue;
 			if (o->x != o0->x + k->dx || o->y != o0->y + k->dy) continue;
 			bool deja = FALSE;
@@ -420,6 +422,7 @@ static void couleurs(void)
 	if (!decor_ligne_libre()) { teinteVue = 0xFF; return; }
 	if (etat == LIBRE && teinteVue == 0xFF) return;         /* pas encore de boss */
 	if (teinteVue == teinte && jeuVu == jeu) return;
+	crs_attend_envoi();
 	teinteVue = teinte;
 	jeuVu = jeu;
 	crs_spr_pal_vraie(plan_jeux[jeu].pal);
@@ -441,12 +444,13 @@ void crs_plan_image(u16 nV)
 
 static void plan_image(u16 nV)
 {
+	if (etat != LIBRE || annonce) crs_attend_envoi();     /* crs_spr_affiche commence avant l'envoi de l'image d'avant */
 	u16 n = crs_nb_objets();
 	const PlanImage *im = NULL;
 	u16 idx[COMP_MAX];
 	for (u16 i = nV; i < n && !im; i++)
 	{
-		const CrsObjet *o = &crs_obj_tampon[i];
+		const CrsObjet *o = &crs_l_obj[i];
 		u16 num = o->numero & 0x1FFF;
 		if (!(plan_premiers[num >> 4] & (1 << (num & 15)))) continue;
 		for (u16 k = 0; k < sizeof(plan_images) / sizeof(plan_images[0]); k++)
@@ -467,6 +471,7 @@ static void plan_image(u16 nV)
 		if (etat != LIBRE && ++absent > ABSENCE) libere();
 		return;
 	}
+	crs_attend_envoi();
 	absent = 0;
 	annonce = FALSE;
 	if (etat != LIBRE && (im->jeu != jeu || !crs_options.plan_boss)) libere();
@@ -487,7 +492,7 @@ static void plan_image(u16 nV)
 		etat = ACTIF;
 	}
 	/* écran Mega Drive : x XSP - 16, y XSP - 32 (crs_spr_a.s) */
-	const CrsObjet *o = &crs_obj_tampon[idx[0]];
+	const CrsObjet *o = &crs_l_obj[idx[0]];
 	s16 x0 = o->x - 16 + im->minx8, y0 = o->y - 32 + im->miny8;
 	/* tuiles, défilement et table des sprites changent au même retour de trame (envoi_plan) : une nouvelle image est
 	   montrée tout de suite */
@@ -505,7 +510,7 @@ static void plan_image(u16 nV)
 	/* éclair : palette 15, 14 ou 10 demandée pour une partie du boss au moins (15, touché, l'emporte) */
 	for (u16 c = 0; c < im->nComp; c++)
 	{
-		u16 pal = (crs_obj_tampon[idx[c]].attr >> 8) & 15, t = pal == 15 ? 1 : pal == 14 ? 2 : pal == 10 ? 3 : 0;
+		u16 pal = (crs_l_obj[idx[c]].attr >> 8) & 15, t = pal == 15 ? 1 : pal == 14 ? 2 : pal == 10 ? 3 : 0;
 		if (t && (!teinte || t < teinte)) teinte = t;
 	}
 	/* objets de l'image retirés des sprites */
@@ -514,7 +519,9 @@ static void plan_image(u16 nV)
 	{
 		bool retire = FALSE;
 		for (u16 c = 0; c < im->nComp; c++) if (idx[c] == i) retire = TRUE;
-		if (!retire) crs_obj_tampon[d++] = crs_obj_tampon[i];
+		if (retire) continue;
+		if (crs_prep) crs_prep->objp[d] = crs_prep->objp[i];
+		crs_l_obj[d++] = crs_l_obj[i];
 	}
-	crs_obj_ptr = crs_obj_tampon + d;
+	crs_obj_ptr = crs_l_obj + d;
 }

@@ -51,6 +51,20 @@ typedef struct { u16 idx, ta; s16 x, y; } CrsCh;
 extern CrsCh crs_ch_tampon[];
 extern CrsCh *crs_ch_ptr;
 
+/* tampons lus par l'affichage : ceux d'ici ou, avec un Mega-CD, ceux que son processeur a remplis (cd.c) */
+extern CrsSprite *crs_l_spr, *crs_l_spre, *crs_l_sprt;
+extern CrsObjet *crs_l_obj, *crs_l_obje;
+extern CrsCh *crs_l_ch;
+extern CrsSprite *crs_spre_ptr, *crs_sprt_ptr;
+extern CrsObjet *crs_obje_ptr;
+extern u16 crs_auto;                    /* tests : pilote automatique (crs.c) */
+/* couche texte (texte.c), appelée par les talons */
+u32 crs_c_texte_ch(u32 x, u32 y, u32 s);
+u32 crs_c_texte_dec(u32 x, u32 y, u32 v, u32 n);
+u32 crs_c_texte_hex(u32 x, u32 y, u32 v, u32 n);
+u32 crs_c_car(u32 x, u32 y, u32 c);
+u32 crs_c_texte_efface(void);
+
 extern u16 crs_inconnu_nombre;
 extern u32 crs_inconnu_retour;
 
@@ -107,6 +121,7 @@ void crs_plan_musique(u16 n);   /* musique demandée : celle d'un boss sur le pl
 extern u32 crs_profil[8];
 extern volatile u16 crs_profil_actif;
 u32 crs_maintenant(void);
+bool crs_envoi_en_attente(void);
 void crs_attend_envoi(void);    /* l'image prête a été envoyée au VDP (main.c : avance de la logique) */
 extern bool crs_mode_jeu;
 void crs_profil_cumul(void);

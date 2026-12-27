@@ -20,6 +20,7 @@
 
 #ifdef INTRO_VIDE
 /* son ou image de référence absent à la compilation (dépôt public, voir tools/intro_md.py) : pas d'intro */
+u16 crs_sans_intro __attribute__((used));                 /* écrit par les outils */
 void intro_sega(void) {}
 #else
 
