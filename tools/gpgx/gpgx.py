@@ -10,7 +10,7 @@ class Jeu:
         s.joy=set(); s.img=None; s.son=[]; s.garde_son=False; s.cles=set(); sy=f'{D}/sys_{sauve}'; os.makedirs(sy,exist_ok=True); SY=sy.encode()
         b=bytearray(b'\xff'*0x20000); b[0:8]=struct.pack('>II',0xFFFD00,0x200); b[0x100:0x110]=b'SEGA MEGA DRIVE '; b[0x120:0x150]=b'FAUX BIOS'.ljust(48); b[0x1F0:0x200]=b'JUE'.ljust(16); b[0x200:0x202]=b'\x60\xfe'
         for r in 'UEJ': open(f'{sy}/bios_CD_{r}.bin','wb').write(b)
-        OPT={b'genesis_plus_gx_add_on':b'sega/mega cd' if cd else b'none',b'genesis_plus_gx_region_detect':b'ntsc-j',b'genesis_plus_gx_system_hw':b'mega drive / genesis',b'genesis_plus_gx_no_sprite_limit':os.environ.get('SANSLIMITE','disabled').encode()}
+        OPT={b'genesis_plus_gx_add_on':cd if isinstance(cd,bytes) else b'sega/mega cd' if cd else b'none',b'genesis_plus_gx_region_detect':b'ntsc-j',b'genesis_plus_gx_system_hw':b'mega drive / genesis',b'genesis_plus_gx_no_sprite_limit':os.environ.get('SANSLIMITE','disabled').encode()}
         @C.CFUNCTYPE(None,C.c_int,C.c_char_p)
         def log(l,t): pass
         @C.CFUNCTYPE(C.c_bool,C.c_uint,C.c_void_p)

@@ -18,6 +18,7 @@
 #define FAIT            P16(0xFFFF8020)
 #define PRIS            P16(0xFFFF8022)
 #define VIE             P16(0xFFFF802C)
+#define VOYANTS         P8(0xFFFF8000)          /* façade du Mega-CD : bit 1 = READY, bit 0 = ACCESS ; octet seul : l'autre remet le lecteur à zéro */
 #define CHRONO          P16(0xFFFF800C)         /* 30,72 microsecondes, 12 bits */
 #define Z               ((CdZone *)(0xC0000 + CDZ_ZONE))
 
@@ -120,6 +121,26 @@ void decor_image(void)
 {
 	couche_image(0);
 	couche_image(1);
+}
+
+/* ------------------------------------------------------------------ voyants du Mega-CD */
+/* Allumés tant que le jeu se sert du Mega-CD ; ils clignotent une seconde (54 images, 3 + 3) : ACCESS quand le vaisseau
+   est touché (détruit, ou bouclier perdu), READY quand un boss, un mini-boss ou une de leurs phases est détruit (crs_talons.s, crs_t_boss_detruit). */
+#define TOUCHE_MORT     CRS_W(CRS_OFF_bombes + 0x59398 - 0x59394)     /* 0, puis compte la destruction du vaisseau */
+#define TOUCHE_BOUCLIER CRS_W(CRS_OFF_bombes + 0x5938e - 0x59394)
+#define CLIGNOTE        54
+u16 sub_boss_detruit;
+u16 sub_voyants;                                /* valeur envoyée, pour tools/gpgx/voyants.py */
+static u16 eclAcces, eclPret;
+static void voyants(u16 v) { sub_voyants = v; VOYANTS = v; }
+static void voyants_image(s16 mort, s16 bouclier)
+{
+	u16 v = 3;
+	if ((TOUCHE_MORT && !mort) || TOUCHE_BOUCLIER < bouclier) eclAcces = CLIGNOTE;
+	if (sub_boss_detruit) { sub_boss_detruit = 0; eclPret = CLIGNOTE; }
+	if (eclAcces && --eclAcces % 6 > 2) v &= ~1;
+	if (eclPret && --eclPret % 6 > 2) v &= ~2;
+	if (v != sub_voyants) voyants(v);
 }
 
 /* ------------------------------------------------------------------ une image */
@@ -243,7 +264,9 @@ static void image(void)
 	CdZone *z = Z;
 	u16 t0 = CHRONO;
 	nEvt = nTextes = perdus = 0;
+	s16 mort = TOUCHE_MORT, bouclier = TOUCHE_BOUCLIER;
 	z->fini = !crs_image();
+	voyants_image(mort, bouclier);
 	z->nV = crs_nb_obj_vaisseau;
 	z->nSpr = crs_spr_ptr - crs_spr_tampon;
 	z->nObj = crs_obj_ptr - crs_obj_tampon;
@@ -273,10 +296,17 @@ void principal(void)
 	reloge();
 	FAIT = 0;
 	PRIS = 0;
+	voyants(3);
 	VIE = 0x4B4F;
 	while (TRUE)
 	{
-		do o = ORDRE; while (o == vu || o != ORDRE);
+		u16 t = CHRONO;
+		do
+		{
+			o = ORDRE;
+			/* plus de 80 ms sans image (pause, CONTINUE) : ne pas rester éteint */
+			if (sub_voyants != 3 && ((CHRONO - t) & 0xFFF) > 2600) voyants(3);
+		} while (o == vu || o != ORDRE);
 		vu = o;
 		sub_joy = MANETTE;
 		u16 adapt = ADAPT;
@@ -291,6 +321,8 @@ void principal(void)
 			note = FALSE;
 			crs_partie(Z->mode);
 			note = TRUE;
+			sub_boss_detruit = eclAcces = eclPret = 0;
+			voyants(3);
 			break;
 		case C_ECHANGE:                         /* banques remplies par le principal au démarrage (cd_tables) */
 			echange();

@@ -552,6 +552,24 @@ crs_t_explosion_alloue:
 	rts
 1:	jmp	crs_texte+0x40b6
 
+/* boss, mini-boss, ou une de leurs phases, détruit (prime, explosion sans prime, bruitage du boss 3 qui se déplie) : signalé au voyant READY du Mega-CD (sub.c) */
+	.globl	crs_t_boss_detruit, crs_t_boss_explose, crs_t_boss_deplie
+crs_t_boss_detruit:
+#ifdef SUB
+	move.w	#1, sub_boss_detruit
+#endif
+	jmp	crs_texte+0x6d9a
+crs_t_boss_explose:
+#ifdef SUB
+	move.w	#1, sub_boss_detruit
+#endif
+	jmp	crs_texte+0xea1a
+crs_t_boss_deplie:
+#ifdef SUB
+	move.w	#1, sub_boss_detruit
+#endif
+	jmp	crs_t_pcm
+
 /* écartés : mêmes résultats que crs_t_spr_regs / crs_t_spr_a0 quand l'entrée est écrite */
 ecarte_spr_regs:
 	cmpi.w	#0x4400, %d0

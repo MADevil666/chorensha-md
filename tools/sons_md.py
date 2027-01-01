@@ -50,7 +50,7 @@ def adpcm_oki(data):
 EQUILIBRE = {
     "p_fire1": (1.5, 0.6), "p_fire2": (1.5, 0.6),
     "bom1": (4.0, 1.0), "bom2": (4.0, 1.0), "bom3": (4.0, 1.0), "bom4": (3.2, 1.0), "bom5": (3.2, 1.0),
-    "e_damage": (2.5, 1.0),
+    "e_damage": (4.0, 0.945),       # après ECLAIRCIT
     "it_pow": (3.0, 1.0), "it_bomb": (3.0, 1.0), "it_sh": (3.0, 1.0), "it_pt": (3.0, 1.0), "it_all": (3.0, 1.0),
     "it_1up_a": (3.0, 1.0), "it_1up_g": (3.0, 1.0),
     # curseur du menu : son d'origine très faible (crête 373 / 2048) ; une fois amplifié, son bruit ADPCM grésillait
@@ -60,6 +60,12 @@ EQUILIBRE = {
 # nettoyage avant mise à niveau : (coupure du passe-bas en Hz, seuil de la traîne relatif à la crête)
 NETTOIE = {
     "cur_move": (4500, 0.06),
+}
+# bruit d'impact ($42) : 97 % de son énergie sous 200 Hz, couvert par la musique et les tirs (remarque d'un joueur) ;
+# graves réduits avant mise à niveau, variante choisie à l'écoute par l'utilisateur le 2027-01-01.
+# (compression préalable k, gain des graves, coupure en Hz)
+ECLAIRCIT = {
+    "e_damage": (2.5, 0.12, 300),
 }
 # bruitages remplacés par un son synthétisé (fonction de la fréquence d'échantillonnage -> échantillons)
 # curseur du menu : même nettoyé, l'échantillon d'origine restait désagréable (retour de l'utilisateur) ;
@@ -71,7 +77,7 @@ def blip(f):
 
 
 SYNTHE = {"cur_move": blip}
-VERSION_EQUILIBRE = "5"     # à changer avec EQUILIBRE / NETTOIE : les WAV sont alors refaits
+VERSION_EQUILIBRE = "6"     # à changer avec EQUILIBRE / NETTOIE / ECLAIRCIT : les WAV sont alors refaits
 
 
 def nettoie(ech, freq, coupure, seuil):
@@ -92,6 +98,23 @@ def nettoie(ech, freq, coupure, seuil):
     fondu = int(0.02 * freq)
     y = y[:fin] + [y[i] * (1 - (i - fin) / fondu) for i in range(fin, min(len(y), fin + fondu))]
     return y
+
+
+def eclaircit(ech, freq, k, bas, coupure):
+    """réduit les graves sans déphasage : retire (1 - bas) fois le passe-bas fc²/(f²+fc²), fait d'un filtre du premier
+    ordre passé à l'endroit puis à l'envers ; fondu final de 2,4 ms contre le claquement de fin"""
+    x = niveau(ech, k)
+    a = math.exp(-2 * math.pi * coupure / freq)
+    g = x + [0.0] * int(0.02 * freq)
+    for _ in range(2):
+        s = 0.0
+        for i, v in enumerate(g):
+            s = a * s + (1 - a) * v
+            g[i] = s
+        g.reverse()
+    y = [v - (1 - bas) * w for v, w in zip(x, g)]
+    n = int(0.0024 * freq)
+    return [v * min(1, (len(y) - 1 - i) / n) for i, v in enumerate(y)]
 
 
 def niveau(ech, k=1.5, gain=1.0):
@@ -191,6 +214,8 @@ def main():
                 ech = SYNTHE[fich](f)
             elif fich in NETTOIE:
                 ech = nettoie(ech, f, *NETTOIE[fich])
+            elif fich in ECLAIRCIT:
+                ech = eclaircit(ech, f, *ECLAIRCIT[fich])
             wav = os.path.join(sortie, nom + ".wav")
             marque = os.path.join(sortie, "equilibre.txt")
             if not os.path.exists(marque) or open(marque).read() != VERSION_EQUILIBRE:

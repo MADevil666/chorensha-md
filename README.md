@@ -5,8 +5,8 @@
 Unofficial Mega Drive / Genesis port of **Cho Ren Sha 68k** (超連射68k), a vertical shoot'em up by
 **Yosshin** (X68000, 1995-1997). Hobby project, non-commercial.
 
-The ROM is available in the repository's *Releases*. It has been tested on real hardware (Wondermega RG-M1 +
-Mega EverDrive Pro) and in MAME.
+The ROM is available in the repository's *Releases*. It has been tested on real hardware (Wondermega RG-M1, and
+Mega Drive without a Mega-CD, with a Mega EverDrive Pro) and in emulators. The separate MegaSD version is experimental.
 
 **Download the ROM**: [GitHub Releases](https://github.com/MADevil666/chorensha-md/releases/latest) or [itch.io](https://madevil666.itch.io/cho-ren-sha-md).
 
@@ -36,6 +36,15 @@ the original's: the `DEMO.REP` demo replays identically.
 **With a Mega-CD** (Sega CD, Wondermega...), the same ROM runs the game logic on the Mega-CD's second 68000 while the
 Mega Drive draws the previous frame (`src/crs/cd.c`, `sub/`): no disc is needed and no BIOS code is used. Without one,
 everything runs on the Mega Drive as before.
+
+**Mega EverDrive Pro or MegaSD, without a Mega-CD:** these cartridges can provide the Mega-CD themselves. Two separate ROMs ask for it (only the header changes, `tools/variantes.py`):
+
+- Mega EverDrive Pro: launch `chorensha_md_v1.6.1_everdrive_pro.bin` directly; firmware 4.12 or later, Mega-CD BIOS files on the SD card. Tested on a real Mega Drive with a real cartridge.
+- MegaSD (experimental): unzip `chorensha_md_v1.6.1_megasd.zip` and keep the three files together in their folder. Not tried on a real MegaSD yet, only in an emulator. Please tell me if it works! High scores may not be kept after power-off with this version.
+
+"MEGA-CD" on the title screen means it is working. Thanks to SlangWon and GamingMackie.
+
+**Lights of a real Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX; checked on a Wondermega only): ACCESS blinks when the ship is hit, READY when a boss, a mid-boss or one of a boss's phases is destroyed.
 
 | Folder | Contents |
 |---|---|
@@ -106,6 +115,8 @@ Optional files, at the root (not in the repository):
 - On the title screen, up up down down left right left right unlocks, in CONFIGURE, the original hidden menu
   (invincibility, starting stage, second loop, bullet and ship speed, boss only). To use the starting stage or the
   second loop, start the game with CONTINUE: START always begins at stage 1 of the first loop.
+- The pad in port 1 works even if it does not answer at power-on, as with some wireless receivers (`src/joy.c`, modified
+  copy of SGDK's).
 - The SEGA intro can be skipped with Start, A, B or C.
 
 ---
@@ -115,8 +126,8 @@ Optional files, at the root (not in the repository):
 Portage non officiel sur Mega Drive / Genesis de **Cho Ren Sha 68k** (超連射68k), shoot'em up vertical de
 **Yosshin** (X68000, 1995-1997). Projet d'amateur, sans but commercial.
 
-La ROM est disponible dans les *Releases* du dépôt. Elle a été testée sur une vraie console (Wondermega RG-M1 +
-Mega EverDrive Pro) et sous MAME.
+La ROM est disponible dans les *Releases* du dépôt. Elle a été testée sur de vraies consoles (Wondermega RG-M1, et
+Mega Drive sans Mega-CD, avec un Mega EverDrive Pro) et en émulateur. La version à part pour MegaSD est expérimentale.
 
 **Télécharger la ROM** : [Releases GitHub](https://github.com/MADevil666/chorensha-md/releases/latest) ou [itch.io](https://madevil666.itch.io/cho-ren-sha-md).
 
@@ -146,6 +157,15 @@ celle de l'original : la démo `DEMO.REP` se rejoue à l'identique.
 **Avec un Mega-CD** (Wondermega...), la même ROM fait tourner la logique du jeu sur le deuxième 68000 du Mega-CD pendant
 que la Mega Drive affiche l'image d'avant (`src/crs/cd.c`, `sub/`) : aucun disque n'est nécessaire et aucun code du BIOS
 n'est utilisé. Sans Mega-CD, tout tourne sur la Mega Drive comme avant.
+
+**Mega EverDrive Pro ou MegaSD, sans Mega-CD :** ces cartouches peuvent fournir elles-mêmes le Mega-CD. Deux ROM à part le demandent (seul l'en-tête change, `tools/variantes.py`) :
+
+- Mega EverDrive Pro : lancer directement `chorensha_md_v1.6.1_everdrive_pro.bin` ; firmware 4.12 ou plus récent, BIOS Mega-CD sur la carte SD. Essayée sur une vraie Mega Drive avec une vraie cartouche.
+- MegaSD (expérimental) : décompresser `chorensha_md_v1.6.1_megasd.zip` et garder les trois fichiers ensemble dans leur dossier. Pas encore essayée sur un vrai MegaSD, seulement en émulateur. Dites-moi si elle marche ! Les meilleurs scores ne sont peut-être pas gardés après extinction avec cette version.
+
+Si « MEGA-CD » s'affiche à l'écran titre, ça marche. Merci à SlangWon et GamingMackie.
+
+**Voyants d'un vrai Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX ; vérifié seulement sur une Wondermega) : ACCESS clignote quand le vaisseau est touché, READY quand un boss, un mini-boss ou une phase de boss est détruit.
 
 | Dossier | Contenu |
 |---|---|
@@ -217,4 +237,6 @@ Fichiers facultatifs, à la racine (absents du dépôt) :
   d'origine (invincibilité, stage de départ, deuxième tour, vitesse des tirs ennemis et du vaisseau, boss seul).
   Pour utiliser le stage de départ ou le deuxième tour, lancer la partie avec CONTINUE : START commence toujours au
   stage 1 du premier tour.
+- La manette du port 1 marche même si elle ne répond pas à l'allumage, comme certains récepteurs sans fil (`src/joy.c`,
+  copie modifiée de celui de SGDK).
 - L'intro SEGA se passe avec Start, A, B ou C.
