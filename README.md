@@ -42,7 +42,7 @@ everything runs on the Mega Drive as before.
 - Mega EverDrive Pro: launch `chorensha_md_v1.6.1_everdrive_pro.bin` directly; firmware 4.12 or later, Mega-CD BIOS files on the SD card. Tested on a real Mega Drive with a real cartridge.
 - MegaSD (experimental): unzip `chorensha_md_v1.6.1_megasd.zip` and keep the three files together in their folder. Not tried on a real MegaSD yet, only in an emulator. Please tell me if it works! High scores may not be kept after power-off with this version.
 
-"MEGA-CD" on the title screen means it is working. Thanks to SlangWon and GamingMackie.
+"MEGA-CD" on the title screen means it is working.
 
 **Lights of a real Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX; checked on a Wondermega only): ACCESS blinks when the ship is hit, READY when a boss, a mid-boss or one of a boss's phases is destroyed.
 
@@ -163,7 +163,7 @@ n'est utilisé. Sans Mega-CD, tout tourne sur la Mega Drive comme avant.
 - Mega EverDrive Pro : lancer directement `chorensha_md_v1.6.1_everdrive_pro.bin` ; firmware 4.12 ou plus récent, BIOS Mega-CD sur la carte SD. Essayée sur une vraie Mega Drive avec une vraie cartouche.
 - MegaSD (expérimental) : décompresser `chorensha_md_v1.6.1_megasd.zip` et garder les trois fichiers ensemble dans leur dossier. Pas encore essayée sur un vrai MegaSD, seulement en émulateur. Dites-moi si elle marche ! Les meilleurs scores ne sont peut-être pas gardés après extinction avec cette version.
 
-Si « MEGA-CD » s'affiche à l'écran titre, ça marche. Merci à SlangWon et GamingMackie.
+Si « MEGA-CD » s'affiche à l'écran titre, ça marche.
 
 **Voyants d'un vrai Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX ; vérifié seulement sur une Wondermega) : ACCESS clignote quand le vaisseau est touché, READY quand un boss, un mini-boss ou une phase de boss est détruit.
 
