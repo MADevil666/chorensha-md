@@ -25,6 +25,9 @@ from x68gfx import decode_cells8, load_pal  # noqa: E402
 
 MD_LEVELS = np.array([0, 52, 87, 116, 144, 172, 206, 255])
 K = 15
+# lumières rouges du décor : index que la routine d'image du jeu écrit droit dans le matériel (L_005b94, $E82122 42 A2 C2),
+# du noir au rouge vif et retour en 64 images ; absents de la palette de travail, ils ont leur emplacement à eux
+ROUGES = (0x91, 0xA1, 0xD1, 0xE1)
 
 
 def chips_index(xsp, chp_nom="map.chp", pcg_nom="bg_pcg.sp"):
@@ -128,6 +131,15 @@ def genere(xsp, chp_nom, pcg_nom, pals, ref, png, entete, prefixe, sombre=False)
         for i, nn in zip(idx, n):
             s = int(empl[L][i])
             membres[L][s][int(i)] = membres[L][s].get(int(i), 0) + float(nn)
+    # rouges : un emplacement resté vide dans chaque ligne (les 2 derniers de la ligne 1 sont les opérateurs du shadow)
+    rouge = [0, 0]
+    if any(i in ROUGES for idx, _ in contenus for i in idx):
+        for L in range(2):
+            for m in membres[L]:
+                for i in ROUGES:
+                    m.pop(i, None)
+            rouge[L] = next(s for s in range(K - 2 * L) if not membres[L][s]) + 1
+            empl[L][list(ROUGES)] = rouge[L] - 1
 
     # erreur par palette (échelle 0..7, par point)
     rapport = []
@@ -178,6 +190,8 @@ def genere(xsp, chp_nom, pcg_nom, pals, ref, png, entete, prefixe, sombre=False)
             debut.append(len(index))
     h = ["/* Généré par tools/decor_md.py : couleurs du décor Mega Drive à partir de la palette graphique X68000. */",
          f"/* emplacement e = ligne * 15 + (couleur - 1) : membres [{prefixe}_debut[e], {prefixe}_debut[e + 1]) */",
+         f"/* couleur (1..15) des lumières rouges dans chaque ligne, 0 : pas de rouge */",
+         f"#define {prefixe.upper()}_ROUGE0  {rouge[0]}", f"#define {prefixe.upper()}_ROUGE1  {rouge[1]}",
          f"static const u16 {prefixe}_debut[{len(debut)}] = {{ {', '.join(map(str, debut))} }};",
          f"static const u8 {prefixe}_index[{len(index)}] = {{ {', '.join(map(str, index))} }};",
          f"static const u16 {prefixe}_poids[{len(poids)}] = {{ {', '.join(map(str, poids))} }};", ""]

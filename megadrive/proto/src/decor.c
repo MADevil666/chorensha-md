@@ -224,7 +224,7 @@ static void pas_retrait(void)
 		if (une)
 		{
 			une = NULL;
-			crs_spr_pal_vraie(16);
+			crs_spr_pal_vraie(16, NULL);
 			reecrit(1, FALSE);
 			suite = TRUE;
 			palette();
@@ -289,7 +289,7 @@ static void pas_fondu(void)
 			if (lum < LUM_MAX) { lum = LUM_MAX; palette(); }
 			break;
 		}
-		if (!rendue) { rendue = TRUE; crs_spr_pal_vraie(16); break; }
+		if (!rendue) { rendue = TRUE; crs_spr_pal_vraie(16, NULL); break; }
 		fusion = NULL;
 		rendue = FALSE;
 		reecrit(0, FALSE);
@@ -350,7 +350,7 @@ static void raz_fondu(void)
 	decal = 0;
 	une = cibleF = fusion = NULL;
 	chargees = 0;
-	crs_spr_pal_vraie(16);
+	crs_spr_pal_vraie(16, NULL);
 	phase = F_RIEN;
 	lum = LUM_MAX;
 	plans[0] = BG_A;
@@ -433,6 +433,15 @@ volatile u16 decor_sans_sh __attribute__((used));                 /* 1 : jamais 
 static bool shPermis, sh;
 static volatile u8 shVbl;            /* 0x80 | mode à écrire au retour de trame */
 static bool imiteVu;
+/* Éclair (L_005bf4) : bombe, explosion des boss... Le jeu met D_04a0be à 1 ; sa routine d'image compte ensuite jusqu'à 10 et,
+   aux pas 3-4 et 8-9, donne une couleur ($D6BE puis $52BE) au fond de la couche texte, passée entre les sprites et le décor
+   (table D_048960, registre $E82500) : elle y devient opaque et couvre tout le décor. MAME ne le montre que dans les trous
+   du décor ; le coeur FPGA (vc_compositor.vhd) le fait partout. Ici, toutes les couleurs du décor prennent celle de
+   l'éclair, sans shadow. Compté ici, pour finir même en pause ; crs_image remet D_04a0be à 0 à l'image suivante. */
+static u16 eclairPas, eclairC;               /* eclairC : couleur à l'écran, 0 sans éclair */
+#define ECLAIR_1        0xECC
+#define ECLAIR_2        0xE44
+static void eclaire(u16 c);
 static void sh_maj(void)
 {
 	bool v = shPermis && crs_options.ombre && !decor_sans_sh && !planA && !fusion && !une && jeu == 0;
@@ -444,25 +453,53 @@ static void sh_maj(void)
 	if (im != imiteVu) { imiteVu = im; if (v == sh) palette(); }
 	if (v == sh) return;
 	sh = v;
-	shVbl = 0x80 | v;
+	shVbl = 0x80 | (v && !eclairC);
 	palette();
 }
 void decor_sh(bool permis)
 {
 	shPermis = permis;
 	sh_maj();
-	if (!permis) { shVbl = 0; VDP_setHilightShadow(0); }
+	if (!permis) { if (eclairC) eclaire(0); eclairPas = 0; shVbl = 0; VDP_setHilightShadow(0); }
 }
 void decor_vbl(void)
 {
 	if (shVbl) { VDP_setHilightShadow(shVbl & 1); shVbl = 0; }
 }
 
+/* Lumières rouges : la routine d'image du jeu (L_005b94) écrit D_048990 droit dans 4 couleurs du décor, du noir au
+   rouge vif et retour en 64 images, sans passer par la palette de travail. Ici, une couleur par ligne leur est réservée
+   (tools/decor_md.py) ; comptées en trames, comme l'original, elles ne ralentissent pas avec le jeu. En shadow,
+   le rouge plafonne à mi-intensité : il y reste tant que l'original est plus vif. */
+static u16 pal_md[32];                       /* lu par la DMA au prochain retour de trame */
+static u16 rougeVu;
+static u16 rouge(void)
+{
+	u16 p = vtimer & 63;
+	if (p > 31) p = 63 - p;
+	return (((sh ? v5_sh : v5_3)[p] * lum + 8) >> 4) << 1;
+}
+static void palette_rouge(bool envoi)
+{
+	const DecorFusion *f = fusion ? fusion : une;
+	if (f ? !f->rouge : jeu) return;
+	rougeVu = rouge();
+	if (eclairC) envoi = FALSE;                  /* renvoyées à la fin de l'éclair */
+	if (f)
+	{
+		pal_md[f->rouge] = rougeVu;
+		if (envoi) PAL_setColors(32 + f->rouge, pal_md + f->rouge, 1, DMA_QUEUE);
+		return;
+	}
+	pal_md[DECOR_PAL_ROUGE0] = pal_md[16 + DECOR_PAL_ROUGE1] = rougeVu;
+	if (envoi) PAL_setColors(32 + DECOR_PAL_ROUGE0, pal_md + DECOR_PAL_ROUGE0, 17 + DECOR_PAL_ROUGE1 - DECOR_PAL_ROUGE0, DMA_QUEUE);
+}
+
 static void palette(void)
 {
+	u16 *const md = pal_md;
 	const u16 *x68 = (const u16 *)(crs_ram + PAL_TRAVAIL);
-	static u16 md[32];                           /* lu par la DMA au prochain retour de trame */
-	memset(md, 0, sizeof(md));
+	memset(md, 0, sizeof(pal_md));
 	const DecorFusion *f = fusion ? fusion : une;
 	if (f)
 	{
@@ -474,7 +511,8 @@ static void palette(void)
 			u16 c = f->couleurs[p];
 			md[p] = ((((c >> 9) & 7) * l + 8) >> 4) << 9 | ((((c >> 5) & 7) * l + 8) >> 4) << 5 | ((((c >> 1) & 7) * l + 8) >> 4) << 1;
 		}
-		PAL_setColors(32, md, 16, DMA_QUEUE);
+		palette_rouge(FALSE);
+		if (!eclairC) PAL_setColors(32, md, 16, DMA_QUEUE);
 		return;
 	}
 	const u16 *debut = jeu ? decor_fin_pal_debut : decor_pal_debut;
@@ -499,17 +537,45 @@ static void palette(void)
 		if (lum < LUM_MAX) { r = (r * lum + 8) >> 4; g = (g * lum + 8) >> 4; b = (b * lum + 8) >> 4; }
 		md[p < 15 ? p + 1 : p + 2] = (b << 9) | (g << 5) | (r << 1);
 	}
-	PAL_setColors(32, md, 32, DMA_QUEUE);
+	palette_rouge(FALSE);
+	if (!eclairC) PAL_setColors(32, md, 32, DMA_QUEUE);
+}
+
+static void eclaire(u16 c)
+{
+#define X8(c)  c, c, c, c, c, c, c, c
+#define X32(c) { X8(c), X8(c), X8(c), X8(c) }
+	static const u16 uni[2][32] = { X32(ECLAIR_1), X32(ECLAIR_2) };      /* en ROM : la RAM est pleine */
+	eclairC = c;
+	/* avec l'image fixe d'un boss, PAL3 est à lui */
+	PAL_setColors(32, c ? (u16 *)uni[c == ECLAIR_2] : pal_md, fusion || une ? 16 : 32, DMA_QUEUE);
+	if (sh) shVbl = 0x80 | !c;
+}
+static void eclair(void)
+{
+	if (CRS_W(CRS_OFF_X68(0x4a0be)) == 1) eclairPas = 1;
+	else if (eclairPas && ++eclairPas > 10) eclairPas = 0;
+	u16 p = eclairPas > 5 ? eclairPas - 5 : eclairPas;
+	u16 c = p == 3 ? ECLAIR_1 : p == 4 ? ECLAIR_2 : 0;
+	if (c != eclairC) eclaire(c);
 }
 
 void decor_affiche(void)
 {
 	sh_maj();
+	eclair();
+	/* fin du jeu : les sprites blanchissent avec le décor (L_00db70, 512 images) */
+	if (jeu && CRS_W(CRS_OFF_minuterie) >= 0x1280)
+	{
+		u16 d = CRS_W(CRS_OFF_minuterie) - 0x1280;
+		crs_spr_blanc(d > 508 ? 512 : d);
+	}
 	if (CRS_W(PAL_DRAPEAU))
 	{
 		CRS_W(PAL_DRAPEAU) = 0;
 		palette();
 	}
+	else if (rouge() != rougeVu) palette_rouge(TRUE);
 	/* écrits au retour de trame : écrits pendant l'affichage, ils coupaient l'image en deux à la ligne en cours
 	   (barre horizontale sur console ; MAME ne le montre pas) */
 	if (fusion) VDP_setVerticalScrollVSync(BG_B, (ECRAN(0) + fusionY) & 511);

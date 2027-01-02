@@ -19,9 +19,13 @@ sprites simples, les tirs), puis les autres.
 
   reduit_md.py xsp_pcg.bin spr_conv.bin spr_index.bin crs_spr_pal.h xsp_frm.bin dossier_sortie
 """
+import os
 import re
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plan_boss_md import B7_ORDRE, pieces_de  # noqa: E402
 
 TAILLES = ((8, 8, 0x0000), (8, 16, 0x0100), (16, 8, 0x0400))
 
@@ -46,6 +50,11 @@ EFFACES = {341: (15,), 342: (15,), 344: (15,), 345: (15,)}
 # (« the real world ») : débris qui flottent (L_00d8b4) et passants des rues (F_00c2d6). Convertis à la volée (4 par
 # image au plus), une partie manquerait à chaque image.
 FIN_DU_JEU = ((range(0xB4, 0x104), (10,)), (range(0x104, 0x114), (3, 7, 8)))
+
+
+# bonus P : motifs de la palette 7 dont la couleur 1 brille (crs_talons.s, crs_t_spr_bonus) ; versions blanche et verte sous
+# deux palettes qu'ils n'utilisent pas, de la même ligne Mega Drive
+BONUS, BONUS_PAL, BONUS_VERSIONS = range(0x38, 0x40), 7, ((0, 0xEEE), (13, 0x060))
 
 
 def efface(data, base, lignes):
@@ -123,6 +132,26 @@ def main():
                     nconv += 1
                     ajouts += 1
                     conv_r += bytes(conv[p][b] for b in pcg_r[cible * 128:cible * 128 + 128])
+    t = open(sys.argv[4], encoding="utf-8").read()
+    ligne0 = [int(v, 16) for v in re.search(r"crs_spr_ligne0\[16\] = \{([^}]*)\}", t)[1].split(",")]
+    lignes = [int(v) for v in re.search(r"crs_spr_ligne_de\[16\] = \{([^}]*)\}", t)[1].split(",")]
+    for m in BONUS:
+        assert m not in objets and not reduit[m * 4]
+        for p, couleur in BONUS_VERSIONS:
+            assert index[p][m] == 0xFFFF and not lignes[p] and not lignes[BONUS_PAL]
+            c = ligne0.index(couleur)
+            q = [c if i == 1 else conv[BONUS_PAL][i] & 15 for i in range(16)]
+            index[p][m] = nconv
+            nconv += 1
+            conv_r += bytes(q[b >> 4] << 4 | q[b & 15] for b in pcg_r[m * 128:m * 128 + 128])
+    # nacelles du boss du stage 7 (2942 à 2949), aux couleurs de PAL3 rangées pour lui (plan_boss_md.py) : sous la palette 13
+    ref = open(os.path.join(os.path.dirname(sys.argv[1]), "xsp_ref.bin"), "rb").read()
+    frm0 = open(sys.argv[5], "rb").read()
+    for m in sorted({p[2] for o in range(2942, 2950) for p in pieces_de([(o, 0, 0, 0)], ref, frm0, 9)}):
+        assert index[13][m] == 0xFFFF
+        index[13][m] = nconv
+        nconv += 1
+        conv_r += bytes(B7_ORDRE[b >> 4] << 4 | B7_ORDRE[b & 15] for b in pcg_r[m * 128:m * 128 + 128])
     print(f"reduit_md : {ajouts} couples ajoutés pour la fin du jeu")
     print(f"reduit_md : {libre - n} motifs réduits " + ", ".join(f"{w}x{h} : {c}" for (w, h), c in sorted(compte.items())))
     fichiers = {

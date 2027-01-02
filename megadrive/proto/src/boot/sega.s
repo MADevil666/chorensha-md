@@ -65,11 +65,9 @@ _Entry_Point:
         move.w  %d0,(%a0)           /* HALT Z80 */
         move.w  %d0,0x0100(%a0)     /* END RESET Z80 */
 
-        tst.l   0xa10008
-        bne.s   SkipInit
-
-        tst.w   0xa1000c
-        bne.s   SkipInit
+* Toujours l'initialisation complete (RAM effacee, variables remises), meme apres un reset : un menu de cartouche
+* (EverDrive...) laisse les ports des manettes regles ; le test de SGDK ($A10008, $A1000C) y voyait un simple reset,
+* et le jeu partait avec la RAM du menu : plantage au demarrage.
 
 * Check Version Number
         move.b  -0x10ff(%a0),%d0
@@ -82,8 +80,6 @@ _Entry_Point:
 NoTMSS:
         jmp     _start_entry
 
-SkipInit:
-        jmp     _reset_entry
 
 
 *------------------------------------------------

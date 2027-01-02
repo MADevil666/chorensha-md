@@ -153,26 +153,32 @@ def ecrit_si_change(chemin, texte):
 # mélodie en FM au lieu du carré du PSG de 29 à 67 s (voix 6 avec la voix 4 sur la voie FM 3 en mode spécial) ;
 # transition de 27 à 29 s : la mélodie prend les voies des basses, muettes à ce moment.
 # sz2_s2, sz2_s4 et sz2_end, 2026-12-24 : voie FM 3 en mode spécial (deux voix, réductions de duo_md.py), répartition par
-# passage cherchée de la même façon. sz2_s2 : de 32 à 57 s, 2,4,6+7,5,8:1,3:duo est plus fidèle, mais
-# le morceau prend alors 10 Ko de plus et la ROM dépasse 4 Mo. Les autres morceaux n'y gagnent rien de net (moins de 0,005 au score) : inchangés.
+# passage cherchée de la même façon. Les autres morceaux n'y gagnent rien de net (moins de 0,005 au score) : inchangés.
+# sz2_s2, percussions reprises le 2027-01-01 (remarque d'un joueur) : la voix 8, toute la batterie, reste en FM (de 0 à 19 s et
+# de 32 à 57 s elle passait sur les carrés du PSG) ; DT2 imité pour la grosse caisse (05) et la caisse claire (35), pas pour le
+# charleston, qui y perd ; souffle du PSG sur la caisse claire de l'intro.
+# Percussions des autres morceaux, même jour : voix de batterie gardées en FM (s1, b3, tmp, s5), charleston sur le bruit du PSG
+# quand il n'a pas de voie FM (s5 ; s1 de 67 à 92 s, où la voix 8 porte la mélodie), DT2 imité partout sauf s4 et end (rien à
+# y gagner). Retenu seulement si le mélange complet ne s'éloigne pas de l'original (rendus MAME, morceaux entiers).
 OPTIONS_MUSIQUE = {
     "sz2_b1": ["--dyn", "--dt2", "--bruit", "0,-8", "--plan",
                "0:1,2,3,5,8:4,6,7/27.35:3,6,7,5,8:4,1,2/28.9:1,2,3,6,8:4,5,7/29.35:1,2,6+4,5,8:3,7:duo/67.05:1,2,3,5,8:4,6,7"],
-    "sz2_b2": ["--dyn", "--fm", "1,3,6,7,8", "--psg", "2,4,5"],
-    "sz2_b3": ["--dyn", "--fm", "1,2,3,5,6", "--psg", "4,7,8"],
+    "sz2_b2": ["--dyn", "--dt2", "--bruit", "0,-8", "--bruit-pour", "12,4,0,1", "--fm", "1,3,6,7,8", "--psg", "2,4,5"],
+    "sz2_b3": ["--dyn", "--dt2", "--fm", "2,3,4,6,8", "--psg", "1,5,7"],
     "sz2_end": ["--dyn", "--duo", "sz2_end", "--plan",
                "0:1,2,3,6,8:4,5,7/31.469:1,2,6+5,3,8:4,7:duo/62.927:1,2,3,6,8:4,5,7"],
-    "sz2_nm": ["--dyn", "--fm", "1,2,3,6,7", "--psg", "4,5,8"],
-    "sz2_s0": ["--dyn", "--fm", "1,2,5,7,8", "--psg", "3,4,6"],
-    "sz2_s1": ["--dyn", "--fm", "1,3,4,7,8", "--psg", "2,5,6"],
-    "sz2_s2": ["--dyn", "--duo", "sz2_s2", "--plan",
-               "0:1,2,4,5,7:3,6,8/19.476:1,2,4+7,3,8:5,6:duo/32.453:1,2,4,5,7:3,6,8/56.783:4,5,2+7,6,8:1,3:duo"],
-    "sz2_s3": ["--dyn", "--fm", "1,3,5,7,8", "--psg", "2,4,6"],
+    "sz2_nm": ["--dyn", "--dt2", "--fm", "1,2,3,6,7", "--psg", "4,5,8"],
+    "sz2_s0": ["--dyn", "--dt2", "--fm", "1,2,5,7,8", "--psg", "3,4,6"],
+    "sz2_s1": ["--dyn", "--dt2", "--bruit-psg", "29.13:0:6,29.15:0:-3", "--plan",
+               "0:1,2,3,4,7:5,6,8/66.515:1,3,4,7,8:5,6/92.467:1,2,3,4,7:5,6,8"],
+    "sz2_s2": ["--dyn", "--duo", "sz2_s2", "--dt2-pour", "05,35", "--bruit", "0,-6", "--bruit-pour", "15,8,0,0", "--plan",
+               "0:2,3,5,6,8:1,4,7/19.476:1,2,4+7,3,8:5,6:duo/32:2,4,6+7,5,8:1,3:duo/56.783:4,5,2+7,6,8:1,3:duo"],
+    "sz2_s3": ["--dyn", "--dt2", "--fm", "1,3,5,7,8", "--psg", "2,4,6"],
     "sz2_s4": ["--dyn", "--duo", "sz2_s4", "--plan",
                "0:2,4,1+3,7,8:5,6:duo/40:4,6,1+3,7,8:2,5:duo/66:2,6,1+3,7,8:4,5:duo/92.2:2,4,1+3,7,8:5,6:duo"],
-    "sz2_s5": ["--dyn", "--fm", "1,4,5,6,7", "--psg", "2,3,8"],
-    "sz2_s6": ["--dyn", "--fm", "1,3,5,6,8", "--psg", "2,4,7"],
-    "sz2_tmp": ["--dyn", "--fm", "1,2,3,4,5", "--psg", "6,7,8"],
+    "sz2_s5": ["--dyn", "--dt2", "--bruit-psg", "29:0:0", "--fm", "1,4,5,6,8", "--psg", "2,3"],
+    "sz2_s6": ["--dyn", "--dt2", "--fm", "1,3,5,6,8", "--psg", "2,4,7"],
+    "sz2_tmp": ["--dyn", "--dt2", "--fm", "1,3,5,6,8", "--psg", "2,4,7"],
 }
 
 

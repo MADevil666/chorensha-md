@@ -225,6 +225,7 @@ u16 crs_nb_objets(void) { return crs_obj_ptr - crs_obj_tampon; }
 /* réglages du menu (menu.c) */
 CrsOptions crs_options = { 0, 0x30, 0, CRS_EFFETS_AUTO, 0, 0, 0, 0, 0x10, 0, { 0, 0, 1, 0, 0, 0x10, 0x30 }, 1, 0, 1 };
 _Static_assert(__builtin_offsetof(CrsOptions, tourelles) == 36, "crs_talons.s lit crs_options+36");
+_Static_assert(CRS_OFF_image_jeu == 0x4A, "crs_talons.s lit crs_ram+0x4A");
 
 void crs_partie(u16 mode)
 {
@@ -376,6 +377,8 @@ bool crs_image(void)
 		}
 	}
 	PROFIL(0);
+	/* éclair du fond demandé à l'image d'avant : vu (decor.c, eclair) */
+	if (CRS_W(G1(0x4a0be)) == 1) CRS_W(G1(0x4a0be)) = 0;
 	/* avant rang_et_debug, qui exécute aussi le script du stage : celui de la fin du jeu dessine lui-même des sprites
 	   (étincelles, passants des rues de « the real world »), envoyés par l'original juste après lui (attente_image) */
 	crs_tampons_vides();

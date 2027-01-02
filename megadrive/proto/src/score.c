@@ -289,6 +289,7 @@ void score_fin(u32 score, s16 etape)
 	son_musique_stop();
 	son_musique(r >= 0 && r < 3 ? 4 + r : 7);
 	ecrit_table();
+	crs_spr_blanc(0);                            /* après le fondu au blanc de la fin du jeu */
 	if (r >= 0)
 	{
 		saisie(r);

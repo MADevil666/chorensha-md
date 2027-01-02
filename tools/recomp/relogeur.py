@@ -585,6 +585,8 @@ class Projet:
             a, v = h(a), h(v)
             fmt = {1: ">B", 2: ">H", 4: ">I"}[taille]
             struct.pack_into(fmt, rom, A["T"] + a, v)
+        # somme de contrôle de l'en-tête : celle de SGDK date d'avant ces modifications
+        struct.pack_into(">H", rom, 0x18E, sum(struct.unpack_from(f">{(len(rom) - 512) // 2}H", rom, 512)) & 0xFFFF)
         open(rom_path, "wb").write(rom)
         print(f"relocations recalculées : {len(C)} ; crs_texte @ {A['T']:06X}, crs_donnees @ {A['D']:06X}, "
               f"crs_ram @ {A_RAM & 0xFFFFFF:06X} ({self.ram_taille} octets)")

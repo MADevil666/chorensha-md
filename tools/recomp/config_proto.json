@@ -43,7 +43,7 @@
   },
   "appels_talons_notes": "Effets allégés (crs_talons.s, crs_filtre) : catégorie 0 impacts, 1 particules fines, 2 morceaux, 3 explosions, 4 effets animés (F_010bd2 : étincelles, fumées), 5 bombe, 6 fumée des missiles (F_0109d0, une bouffée = un objet). Clé = adresse de retour du jsr.",
   "appels_talons": {
-    "00674e": "crs_t_spr_a0_t",
+    "017530": "crs_t_spr_bonus", "00674e": "crs_t_spr_a0_t",
     "010aa2": "crs_t_spr_a0_0",
     "00ee72": "crs_t_spr_a0_1",
     "00eda2": "crs_t_spr_a0_1",
@@ -115,9 +115,9 @@
   },
   "correctifs": [
     ["00407c", 2, "0080"],
-    ["004082", 2, "007f"]
+    ["004082", 2, "007f"], ["02701a", 2, "6300"]
   ],
-  "correctifs_notes": "407c/4082 : réserve de 128 objets. Les bornes du vaisseau restent celles d'origine (la démo doit rester identique) ; en jeu, crs.c les resserre après vaisseau_deplacement.",
+  "correctifs_notes": "2701a : boss du stage 7, centre détruit (vie -1) : plus d'éclair rouge (ble -> bls), l'original continuait. 407c/4082 : réserve de 128 objets. Les bornes du vaisseau restent celles d'origine (la démo doit rester identique) ; en jeu, crs.c les resserre après vaisseau_deplacement.",
   "noms": {
     "hi_score": "04a0a6",
     "puissance": "09047e",

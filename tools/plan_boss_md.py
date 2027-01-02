@@ -61,6 +61,15 @@ JEUX = (
                              for d in ((2941, H, 0, 0), (2951, H, 0, 0), None)), key=lambda t: -len(t))),)
 
 
+# Boss du stage 7 : ses parties (centre, deux ailes) clignotent séparément, comme dans l'original. Sa palette n'a que 11
+# couleurs différentes sur Mega Drive : elles sont rangées dans un autre ordre (B7_ORDRE : couleur X68000 -> PAL3), et les
+# 4 places gagnées donnent au centre ses propres verts (B7_CENTRE), seuls changés par ses éclairs. Les ailes changent de
+# ligne de palette (crs_plan.c) : PAL0 touchées, PAL1 presque détruites ; l'ordre est choisi pour que les couleurs des sprites
+# (crs_spr_pal.h) y tombent claires sur PAL0, orangées sur PAL1.
+B7_CORPS, B7_CENTRES, B7_AILES = 2939, (2940, 2950), (2941, 2951)
+B7_ORDRE = (0, 15, 1, 6, 4, 15, 6, 13, 12, 10, 1, 2, 3, 5, 7, 1)
+B7_CENTRE = {11: 8, 12: 9, 13: 11, 14: 14}
+
 NIVEAUX = (0, 52, 87, 116, 144, 172, 206, 255)
 DEVANT = (2903, 2904)       # objets de priorité XSP supérieure à celle de leur boss : dessinés devant lui
 
@@ -85,7 +94,7 @@ def pieces_de(composants, ref, frm, pal_normale):
             x += -dx if mh else dx
             y += -dy if mv else dy
             fl = (((rv >> 14) & 1) ^ mh) | ((((rv >> 15) & 1) ^ mv) << 1)
-            out.append((x + ox, y + oy, pt & 0x7FF, ((rv >> 8) & 15) ^ pal_normale, fl))
+            out.append((x + ox, y + oy, pt & 0x7FF, ((rv >> 8) & 15) ^ pal_normale, fl, num))
     return out
 
 
@@ -94,7 +103,7 @@ def cadre_de(pieces):
             max(p[0] for p in pieces), max(p[1] for p in pieces))
 
 
-def image(pieces, pcg, tuiles, index, cadre=None):
+def image(pieces, pcg, tuiles, index, cadre=None, ordre=None, qui=None):
     """cadre (minx8, miny8, max x, max y) imposé : images d'un même objet qui se transforme, toutes au même
     endroit du plan (crs_plan.c les change alors sans étape intermédiaire)"""
     minx8, miny8, maxx, maxy = cadre or cadre_de(pieces)
@@ -103,7 +112,7 @@ def image(pieces, pcg, tuiles, index, cadre=None):
     W, Ht = cols * 8, rows * 8
     px = [[0] * W for _ in range(Ht)]
     ligne = [[None] * cols for _ in range(rows)]
-    for (x, y, m, pal, fl) in pieces:            # la première pièce devant : on n'écrit que sur du vide
+    for (x, y, m, pal, fl, num) in pieces:       # la première pièce devant : on n'écrit que sur du vide
         for v0 in range(16):
             for u0 in range(16):
                 X, Y = x - minx8 + u0, y - miny8 + v0
@@ -115,7 +124,11 @@ def image(pieces, pcg, tuiles, index, cadre=None):
                 c = b & 15 if u & 1 else b >> 4
                 if not c:
                     continue
+                if ordre:
+                    c = B7_CENTRE.get(c, ordre[c]) if num in B7_CENTRES else ordre[c]
                 px[Y][X] = c
+                if qui is not None:
+                    qui.setdefault((Y >> 3, X >> 3), []).append(num)
                 if ligne[Y >> 3][X >> 3] is None:
                     ligne[Y >> 3][X >> 3] = 3
     carte = []
@@ -138,6 +151,19 @@ def image(pieces, pcg, tuiles, index, cadre=None):
     return minx8, miny8, cols, rows, carte
 
 
+def ailes(qui, cols):
+    """première rangée, puis pour chaque rangée les colonnes [a, b[ de l'aile gauche (la droite : en miroir)"""
+    lig = {}
+    for (r, c), nums in qui.items():
+        if c < cols // 2 and 2 * sum(n in B7_AILES for n in nums) > len(nums):
+            lig.setdefault(r, []).append(c)
+    r0, r1 = min(lig), max(lig)
+    for r in range(r0, r1 + 1):
+        for c in range(min(lig[r]), max(lig[r]) + 1):
+            assert c in lig[r] or (r, c) not in qui, "case d'une autre partie dans l'aile"
+    return r0, [(min(lig[r]), max(lig[r]) + 1) for r in range(r0, r1 + 1)]
+
+
 def main():
     ref, frm, pcg = (open(f, "rb").read() for f in sys.argv[1:4])
     palettes = [tuple(c) for c in load_pal(sys.argv[4])]
@@ -153,9 +179,14 @@ def main():
             imgs = imgs[1:]
             cs = [cadre_de(pieces_de(comps, ref, frm, pal)) for (pal, comps) in imgs]
             cadre = (min(c[0] for c in cs), min(c[1] for c in cs), max(c[2] for c in cs), max(c[3] for c in cs))
+        b7 = imgs[0][1][-1][0] == B7_CORPS
         for (pal, comps) in imgs:
             nom = "_".join(str(c[0]) for c in comps[:1]) + f"_{len(images)}"
-            minx8, miny8, cols, rows, carte = image(pieces_de(comps, ref, frm, pal), pcg, tuiles, index, cadre)
+            minx8, miny8, cols, rows, carte = image(pieces_de(comps, ref, frm, pal), pcg, tuiles, index, cadre,
+                                                     B7_ORDRE if b7 else None, qui := {})
+            if b7 and len(comps) == 4 and comps[1][0] == comps[2][0] == B7_AILES[0] and comps[0][0] == B7_CENTRES[0]:
+                a0, al = ailes(qui, cols)
+                assert rows == 64 and cols == 32
             h.append(f"static const u16 plan_c{nom}[{len(carte)}] = {{")
             for i in range(0, len(carte), cols):
                 cartes.append(len(h))
@@ -176,8 +207,25 @@ def main():
         assert all(p == pal for (p, _) in imgs), "une seule palette par jeu"
         h.append(f"static const u16 plan_p{j}[{1 + len(ECLAIRS)}][16] = {{")
         for p in (pal,) + ECLAIRS:
-            h.append("\t{ " + ", ".join(f"0x{v:03X}" for v in couleurs_md(palettes, p)) + " },")
+            c = couleurs_md(palettes, p)
+            if b7:
+                n, d = couleurs_md(palettes, pal), [0] * 16
+                for i in range(1, 16):
+                    v = n[i] if p in ECLAIRS[:2] else c[i]
+                    assert p != pal or d[B7_ORDRE[i]] in (0, v)
+                    d[B7_ORDRE[i]] = v
+                for i, k in B7_CENTRE.items():
+                    d[k] = c[i]
+                c = d
+            h.append("\t{ " + ", ".join(f"0x{v:03X}" for v in c) + " },")
         h.append("};")
+        if b7:
+            h += [f"#define PLAN_B7 {j}", f"#define PLAN_AILES_R0 {a0}", f"#define PLAN_AILES_N {len(al)}",
+                  f"static const u8 plan_ailes[{len(al)}][2] = {{ " + ", ".join(f"{{ {a}, {b} }}" for a, b in al) + " };",
+                  "/* sprites de la palette du boss : 2 pixels, couleurs d'origine -> ordre de PAL3 */",
+                  "static const u8 plan_b7_conv[256] = {"]
+            h += ["\t" + ", ".join(str(B7_ORDRE[v >> 4] << 4 | B7_ORDRE[v & 15]) for v in range(i, i + 16)) + "," for i in range(0, 256, 16)]
+            h.append("};")
         jeux.append(f"\t{{ {len(tuiles)}, plan_t{j}, {pal}, plan_p{j} }},")
         print(f"plan_boss_md : jeu {j} : {len(tuiles)} tuiles différentes")
     h.append("static const PlanJeu plan_jeux[] = {")

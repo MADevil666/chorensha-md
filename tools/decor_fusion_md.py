@@ -8,6 +8,7 @@ remplace les deux couches sur le plan B en une image, sans passage au noir, et l
 - Couleurs : une seule ligne (PAL2, PAL3 est au boss) et pas de shadow. Les teintes sombres du shadow qui n'existent pas
   en normal sont rendues par un damier de deux couleurs. 15 couleurs choisies par recherche locale (écart CIE Lab).
   Les mêmes servent quand le réglage SHADOW est coupé (sans lui, les zones sombres seraient noires).
+- Lumières rouges (decor_md.py) : la 15e couleur leur est réservée quand il y en a à l'écran, decor.c l'anime.
 - Tuiles : dans la place libre en VRAM derrière celles des stages (les blocs de la fin du jeu sont plus nombreux).
 - Stage 3 : le fond reste, avec son propre défilement (demande de l'utilisateur) ; mêmes couleurs et mêmes damiers,
   tuile par tuile, avec une table de correspondance des tuiles normales.
@@ -80,8 +81,8 @@ def descente(P, candidats, cout):
     return P
 
 
-def choix(cible, poids):
-    """15 couleurs, et pour chaque emplacement la paire (indices 0..14) de son damier, ou deux fois la même couleur"""
+def choix(cible, poids, nb=15):
+    """nb couleurs, et pour chaque emplacement la paire (indices 0..14) de son damier, ou deux fois la même couleur"""
     T = lab(lineaire(cible))
     ds = np.sqrt(((T[:, None] - LAB[None]) ** 2).sum(-1))
     cand = np.unique(np.argsort(ds, 1, kind="stable")[:, :14])
@@ -105,7 +106,7 @@ def choix(cible, poids):
 
     cout = lambda P: detail(P)[0]
     P = []
-    for _ in range(15):
+    for _ in range(nb):
         P.append(min((k for k in range(len(cand)) if k not in P), key=lambda k: cout(P + [k])))
     P = descente(P, range(len(cand)), cout)
     return [int(cand[k]) for k in P], detail(P)[1], np.sqrt(cout(P) / poids.sum())
@@ -138,6 +139,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
     h = open(pal_h, encoding="utf-8").read()
     tab = lambda n: [int(v) for v in re.search(n + r"\[\d+\] = \{([^}]*)\}", h)[1].split(",")]
     D, I, W = tab("decor_pal_debut"), tab("decor_pal_index"), tab("decor_pal_poids")
+    rouges = [L * 15 + int(re.search(rf"DECOR_PAL_ROUGE{L}\s+(\d+)", h)[1]) - 1 for L in (0, 1)]
     C = np.array(Image.open(png)).astype(int)
     C = np.where(C & 15, (C >> 4) * 15 + (C & 15) - 1, -1)                  # emplacement de couleur 0..29, -1 : trou
     cartes = [np.frombuffer(open(f, "rb").read(), np.uint8).reshape(1024, 8) for f in (bg0, bg1)]
@@ -148,7 +150,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
     damier = np.indices((8, 8)).sum(0) & 1
     out = ["/* Généré par tools/decor_fusion_md.py : ne pas modifier. Décor des boss du plan A : couche avant et fond réunis. */",
            "/* première rangée de la boucle, tuiles à charger en base + DECOR_FUSION_TUILE, plan de 32 x 64 ;\n   stage 3 : pas de plan, mais la tuile (à partir de la première chargée) qui remplace chaque tuile du décor, ligne PAL2 puis PAL3 */",
-           "typedef struct { u16 stage; s16 rang; u16 n; const u32 *tuiles; const u16 *plan; const u16 *couleurs; const u16 *place; } DecorFusion;",
+           "typedef struct { u16 stage; s16 rang; u16 n; const u32 *tuiles; const u16 *plan; const u16 *couleurs; const u16 *place; u16 rouge; } DecorFusion;",
            f"#define DECOR_FUSION_BASE   {TILE_USER_INDEX}",
            f"#define DECOR_FUSION_TUILE  {prem}"]
 
@@ -159,11 +161,15 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
         u, n = np.unique(comp[comp >= 0], return_counts=True)
         sombre = np.zeros((30, 3))
         sombre[u] = np.array(SHADOW)[np.array(V5_SH)[np.clip(np.round(col * 31 / 255), 0, 31).astype(int)[u]]]
-        P, paires, e = choix(sombre[u], n.astype(float))
+        r = np.isin(u, rouges)
+        P, paires, e = choix(sombre[u[~r]], n[~r].astype(float), 14 if r.any() else 15)
         t = np.zeros((2, 30), int)
-        for k, s in enumerate(u):
+        for k, s in enumerate(u[~r]):
             t[:, s] = paires[k][0] + 1, paires[k][1] + 1
-        return sombre, P, t, e
+        if r.any():
+            P.append(5 * 64)                                # rouge moyen, pour comparer les tuiles
+            t[:, rouges], sombre[rouges] = 15, RVB[5 * 64]
+        return sombre, P, t, e, 15 if r.any() else 0
 
     def ecrit(st, P, T):
         md = ", ".join(["0"] + [f"0x{(NIVEAUX[k][2] << 9) | (NIVEAUX[k][1] << 5) | (NIVEAUX[k][0] << 1):03X}" for k in P])
@@ -176,7 +182,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
         av, fond = couche(0, r0), np.roll(couche(1, r0), -dec, 0)
         comp = np.where(av >= 0, av, fond)
         assert comp.min() >= 0, "reste du vide"
-        sombre, P, t, e1 = couleurs(pal, comp)
+        sombre, P, t, e1, rg = couleurs(pal, comp)
         # tuiles, retournements compris (le damier d'une tuile retournée change de phase : invisible)
         vu, tuiles, plan = {}, [], []
         for y, x in itertools.product(range(0, 512, 8), range(0, 256, 8)):
@@ -202,7 +208,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
         out.append(f"static const u16 decor_fusion_p{st}[2048] = {{")
         out += ["\t" + ", ".join(f"0x{m:04X}" for m in mots[k:k + 32]) + "," for k in range(0, 2048, 32)]
         out.append("};")
-        lignes.append(f"\t{{ {st}, {r0}, {len(T)}, decor_fusion_t{st}, decor_fusion_p{st}, decor_fusion_c{st}, NULL }},")
+        lignes.append(f"\t{{ {st}, {r0}, {len(T)}, decor_fusion_t{st}, decor_fusion_p{st}, decor_fusion_c{st}, NULL, {rg} }},")
         print(f"decor_fusion_md : stage {st} : {len(T)} tuiles (place : {place}), écart de couleur (Lab) {e1:.1f}")
         if apercu:
             im = np.zeros((512, 256), int)
@@ -213,7 +219,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
             vues.append(np.hstack([sombre[comp], RVB[np.array(P)[im - 1]]]))
     st, pal, a, b = FOND
     fond = np.vstack([np.hstack([bloc(int(v)) for v in cartes[1][r & 1023]]) for r in range(a, b)])
-    _, P, t, e = couleurs(pal, fond)
+    _, P, t, e, rg = couleurs(pal, fond)
     # tuiles du fond (numéro, plus DECOR_FUSION_TUILE si ses couleurs sont celles de la 2e ligne)
     tuiles, nb = {}, {}
     for r in range(a, b):
@@ -236,7 +242,7 @@ def main(png, png_fin, bg0, bg1, pal_h, xsp, sortie, apercu=None):
         corr[k] = n | f << 11
     ecrit(st, P, T)
     out.append(f"static const u16 decor_fusion_r{st}[{2 * prem}] = {{ {', '.join(map(str, corr))} }};")
-    lignes.append(f"\t{{ {st}, 0, {len(T)}, decor_fusion_t{st}, NULL, decor_fusion_c{st}, decor_fusion_r{st} }},")
+    lignes.append(f"\t{{ {st}, 0, {len(T)}, decor_fusion_t{st}, NULL, decor_fusion_c{st}, decor_fusion_r{st}, {rg} }},")
     print(f"decor_fusion_md : stage {st} (fond seul) : {len(T)} tuiles, écart de couleur (Lab) {e:.1f}")
     out += ["static const DecorFusion decor_fusions[] = {"] + lignes + ["};", ""]
     texte = "\n".join(out)

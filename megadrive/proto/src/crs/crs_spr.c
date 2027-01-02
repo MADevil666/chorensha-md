@@ -59,7 +59,15 @@ static u16 prio;                                /* 0x8000 en shadow/highlight (s
    palette l'utilisent aussi, avec leurs motifs d'origine, sans conversion (16 : aucune) */
 static u16 palVraie = 16;
 #define CONV_VRAIE      0xFFFE
-static inline u16 conv_de(u16 pal, u16 motif) { return pal == palVraie ? CONV_VRAIE : crs_spr_index[pal][motif]; }
+/* boss du stage 7 : PAL3 rangée autrement (tools/plan_boss_md.py) ; ses nacelles sont converties en ROM, sous la palette 13
+   (tools/reduit_md.py), le reste à la volée avec cette table */
+static const u8 *vraieConv;
+static inline u16 conv_de(u16 pal, u16 motif)
+{
+	if (pal != palVraie) return crs_spr_index[pal][motif];
+	return vraieConv ? crs_spr_index[13][motif] : CONV_VRAIE;
+}
+static inline const u8 *table_de(u16 pal) { return pal == palVraie && vraieConv ? vraieConv : crs_spr_conv[pal]; }
 void crs_spr_mode_sh(bool sh)
 {
 	crs_spr_sh = sh;
@@ -68,7 +76,7 @@ void crs_spr_mode_sh(bool sh)
 		crs_spr_attr[b] = TILE_ATTR_FULL((b & 15) == palVraie ? PAL3 : PAL0 + crs_spr_ligne_de[b & 15], sh, (b >> 7) & 1, (b >> 6) & 1, cacheBase);
 }
 extern u8 crs_spr_blocDe[256];
-void crs_spr_pal_vraie(u16 pal)
+void crs_spr_pal_vraie(u16 pal, const u8 *conv)
 {
 	if (pal == palVraie) return;
 	/* motifs en VRAM de l'ancienne et de la nouvelle palette : à recharger */
@@ -85,6 +93,7 @@ void crs_spr_pal_vraie(u16 pal)
 		crs_spr_blocDe[s] = 0;
 	}
 	palVraie = pal;
+	vraieConv = conv;
 	crs_spr_mode_sh(crs_spr_sh);
 }
 u16 crs_spr_cacheN __attribute__((used));            /* = cacheN, pour crs_spr_a.s */
@@ -205,6 +214,29 @@ void crs_spr_init(u16 premiereTuile, u16 derniereTuile)
 	PAL_setPalette(PAL1, crs_spr_ligne1, DMA);
 }
 
+/* fin du jeu (L_00db70 : D_04b71e fondue vers le blanc dans D_04b51e) : les 2 lignes des sprites. Le bandeau du score les
+   utilise aussi : il blanchit avec le reste de l'écran. */
+static u16 blanc;
+void crs_spr_blanc(u16 d)
+{
+	extern u32 crs_echant_tampon[];              /* prêté par le bord du plan des boss (crs_plan.c), inutile ici : RAM pleine */
+	u16 *md = (u16 *)crs_echant_tampon;
+	d &= ~3;                                     /* toutes les 4 images, comme l'original */
+	if (d == blanc) return;
+	blanc = d;
+	for (u16 i = 0; i < 32; i++)
+	{
+		u16 c = i < 16 ? crs_spr_ligne0[i] : crs_spr_ligne1[i - 16], r = 0;
+		for (u16 k = 1; k < 12; k += 4)
+		{
+			u16 v = (c >> k) & 7;
+			r |= (v + (((7 - v) * d + 256) >> 9)) << k;
+		}
+		md[i] = r;
+	}
+	PAL_setColors(0, md, 32, DMA_QUEUE);
+}
+
 /* place pour une conversion à la volée : l'image en attente a peut-être encore les siennes à envoyer */
 static u8 *tampon_conv(void) { crs_attend_envoi(); return tampon[nConv++]; }
 
@@ -231,7 +263,7 @@ static void charge_dans(u16 s, u16 motif, u16 pal, u16 conv)
 	{
 		/* couple non relevé : conversion des couleurs à la volée */
 		const u8 *p = crs_xsp_pcg + ((u32)motif << 7);
-		const u8 *t = crs_spr_conv[pal];
+		const u8 *t = table_de(pal);
 		u8 *d = tampon_conv();
 		crs_spr_compte[2]++;
 		for (u16 k = 0; k < 128; k++) d[k] = t[p[k]];
@@ -369,7 +401,7 @@ s16 __attribute__((used, noinline)) crs_spr_charge_bloc(const u16 *k, u16 desc)
 			/* couple non relevé : conversion à la volée (et retournement : colonnes de 8 pixels échangées,
 			   pixels de chaque ligne inversés) */
 			const u8 *p = crs_xsp_pcg + ((u32)(k[i] & 0x7FF) << 7);
-			const u8 *t = crs_spr_conv[(k[i] >> 11) & 15];
+			const u8 *t = table_de((k[i] >> 11) & 15);
 			u8 *d = tampon_conv();
 			crs_spr_compte[2]++;
 			if (!ret) for (u16 j = 0; j < 128; j++) d[j] = t[p[j]];

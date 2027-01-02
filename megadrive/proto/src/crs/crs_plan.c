@@ -27,8 +27,8 @@
 	Bords : le plan a la largeur de l'aire de jeu (256 px). Défilé entre deux tuiles, sa colonne du bord gauche est
 	aussi celle du bord droit : ce qui sortait à gauche réapparaissait à droite. Cette colonne a ses propres tuiles,
 	composées ici avec les pixels de chaque côté (colonne_bord).
-	Limite : les parties du boss du stage 7 (centre, deux bras) clignotent séparément dans l'original ; ici, une
-	seule palette pour tout le plan : le boss entier fait l'éclair de la partie touchée.
+	Les parties du boss du stage 7 (centre, deux ailes) clignotent séparément, comme dans l'original : eclair_ailes et
+	tools/plan_boss_md.py (B7_ORDRE).
 */
 #include "crs.h"
 #include "../decor.h"
@@ -113,12 +113,11 @@ static void envoi_plan(void)
 		DMA_queueDma(DMA_VRAM, miroir + (sale0 << 5), VDP_BG_A + (sale0 << 6), (sale1 - sale0) << 5, 2);
 		crs_plan_octets += (sale1 - sale0) << 6;
 	}
-	else
-		for (u16 k = 0; k < nCols; k++)
-		{
-			DMA_queueDma(DMA_VRAM, colDma[k], VDP_BG_A + (colDe[k] << 1), hCols, 64);
-			crs_plan_octets += hCols << 1;
-		}
+	for (u16 k = 0; k < nCols; k++)
+	{
+		DMA_queueDma(DMA_VRAM, colDma[k], VDP_BG_A + (colDe[k] << 1), hCols, 64);
+		crs_plan_octets += hCols << 1;
+	}
 	nCols = 0;
 	sale0 = RANGEES; sale1 = 0;
 }
@@ -135,7 +134,7 @@ void crs_plan_raz(void)
 	if (!miroir) miroir = MEM_alloc(RANGEES * 32 * 2);
 	libere();
 	annonce = FALSE;
-	crs_spr_pal_vraie(16);
+	crs_spr_pal_vraie(16, NULL);
 }
 
 /* emprunte la place des tuiles du jeu j et commence son chargement ; FALSE si le cache ne peut pas la prêter */
@@ -368,7 +367,35 @@ static void __attribute__((noinline, optimize("O2"))) anneau(s16 x0, s16 y0, boo
 		salit(q, q + 1);
 	}
 	/* rangées et colonnes changées ensemble : un seul envoi */
-	if (sale0 < sale1 && nCols) salit(0, h);
+	if (sale0 < sale1 && nCols) { salit(0, h); nCols = 0; }
+}
+
+/* boss du stage 7 : ailes touchées (PAL0) ou presque détruites (PAL1), chacune à part. L'image a 64 rangées comme le plan :
+   la rangée d'image r est toujours à la rangée r du plan. Après anneau(), qui écrit les cases en PAL3. */
+static u8 ligneAile[2] = { 3, 3 };
+static void __attribute__((noinline)) eclair_ailes(const u8 *veut)
+{
+	bool ecrit = nCols || sale0 < sale1, change = FALSE;
+	for (u16 a = 0; a < 2; a++)
+	{
+		if (veut[a] == ligneAile[a] && (veut[a] == 3 || !ecrit)) continue;
+		ligneAile[a] = veut[a];
+		change = TRUE;
+		u16 l = (u16)veut[a] << 13;
+		for (u16 k = 0; k < PLAN_AILES_N; k++)
+		{
+			s16 r = PLAN_AILES_R0 + k;
+			if (ligneDe[r] != r) continue;
+			u16 *m = miroir + (r << 5);
+			s16 ic = a ? 32 - plan_ailes[k][1] : plan_ailes[k][0];
+			for (u16 n = plan_ailes[k][1] - plan_ailes[k][0]; n; n--, ic++)
+				if (montre[ic] == ic) m[ic] = (m[ic] & 0x9FFF) | l;     /* sinon : hors de l'écran, ou colonne partagée */
+		}
+	}
+	if (!change) return;
+	for (u16 c = 0; c < nCols; c++)
+		for (u16 r = PLAN_AILES_R0; r < PLAN_AILES_R0 + PLAN_AILES_N; r++) colDma[c][r] = miroir[(r << 5) + colDe[c]];
+	salit(PLAN_AILES_R0, PLAN_AILES_R0 + PLAN_AILES_N);
 }
 
 /* plan caché : défilé sur ses rangées vides, ou effacé (l'image sera réécrite) */
@@ -425,7 +452,7 @@ static void couleurs(void)
 	crs_attend_envoi();
 	teinteVue = teinte;
 	jeuVu = jeu;
-	crs_spr_pal_vraie(plan_jeux[jeu].pal);
+	crs_spr_pal_vraie(plan_jeux[jeu].pal, jeu == PLAN_B7 ? plan_b7_conv : NULL);
 	PAL_setColors(48, plan_jeux[jeu].couleurs[teinte], 16, DMA_QUEUE);
 }
 void crs_plan_image(u16 nV)
@@ -508,11 +535,18 @@ static void plan_image(u16 nV)
 	else VDP_setVerticalScrollVSync(BG_A, -y0);
 	crs_plan_prio = o->attr & 0x3F;
 	/* éclair : palette 15, 14 ou 10 demandée pour une partie du boss au moins (15, touché, l'emporte) */
+	u8 aile[2] = { 3, 3 };
 	for (u16 c = 0; c < im->nComp; c++)
 	{
 		u16 pal = (crs_l_obj[idx[c]].attr >> 8) & 15, t = pal == 15 ? 1 : pal == 14 ? 2 : pal == 10 ? 3 : 0;
+		if (jeu == PLAN_B7 && t && t < 3 && (im->comp[c].numero == 2941 || im->comp[c].numero == 2951))
+		{
+			aile[im->comp[c].miroir != 0] = t - 1;
+			continue;
+		}
 		if (t && (!teinte || t < teinte)) teinte = t;
 	}
+	if (jeu == PLAN_B7) eclair_ailes(aile);
 	/* objets de l'image retirés des sprites */
 	u16 d = nV;
 	for (u16 i = nV; i < n; i++)

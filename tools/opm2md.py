@@ -295,6 +295,11 @@ class DynConverter(Converter):
     reçoit tout l'instrument (registres d'opérateurs) avant la note. Sur le PSG, le volume suit l'enveloppe OPM de
     la porteuse la plus forte (attaque, déclin, maintien, relâchement), recalculée à chaque 1/60 s."""
     NFM, NPSG = 5, 3
+    dt2_pour = None                                         # --dt2-pour : instruments (FB et CON) concernés, None = tous
+    bruit_pour = None                                       # --bruit-pour : multiples des 4 opérateurs de l'instrument doublé
+    bruit_psg = {}                                          # --bruit-psg : (FB et CON, multiple de l'opérateur 1 ou None) -> (débit, dB) : joué par le bruit du PSG
+                                                            # quand sa voie OPM n'a pas de voie FM habituelle
+    bruit_c = 7                                             # voie OPM qui occupe la voie de bruit
 
     def __init__(self, imp, melo, maison_fm, maison_psg, events, dt2=False, bruit=None):
         super().__init__([], [])
@@ -357,7 +362,7 @@ class DynConverter(Converter):
         """registres DT1/MUL de la voie OPM c pour le YM2612 ; retient le facteur de hauteur de la voie"""
         v = [self.r[0x40 + s * 8 + c] for s in range(4)]
         d = [self.r[0xC0 + s * 8 + c] >> 6 for s in range(4)]
-        if not self.dt2 or not any(d):
+        if not self.dt2 or not any(d) or (self.dt2_pour and (self.r[0x20 + c] & 0x3F) not in self.dt2_pour):
             self.k_voie[c] = 1.0
             return v
         cle = (tuple(x & 15 for x in v), tuple(d), self.r[0x20 + c] & 7)
@@ -402,7 +407,7 @@ class DynConverter(Converter):
                     self.psgw(0x90 | (n << 5) | v)
             if self.bruit_env.phase != "off":
                 self.bruit_env.avance(TRAME / VGM_RATE)
-                v = self.psg_att(7, self.bruit_env, self.bruit_plus) if self.bruit_env.phase != "off" else 15
+                v = self.psg_att(self.bruit_c, self.bruit_env, self.bruit_plus) if self.bruit_env.phase != "off" else 15
                 if v != self.bruit_vol:
                     self.bruit_vol = v
                     self.psgw(0xF0 | v)
@@ -430,13 +435,19 @@ class DynConverter(Converter):
 
     def note_on(self, c, slots):
         t = self.t
-        if self.noise_mode(c):
+        con = self.r[0x20 + c] & 0x3F
+        psg_b = self.bruit_psg.get((con, self.r[0x40 + c] & 15), self.bruit_psg.get((con, None)))
+        if c in self.maison_fm:                                 # elle a sa voie FM dans ce passage
+            psg_b = None
+        if self.noise_mode(c) or psg_b:
             nfrq = self.r[0x0F] & 31
-            self.psgw(0xE0 | 0x04 | (0 if nfrq > 20 else (1 if nfrq > 10 else 2)))
-            self.bruit_plus = 0.0
+            debit = psg_b[0] if psg_b and not self.noise_mode(c) else 0 if nfrq > 20 else (1 if nfrq > 10 else 2)
+            self.psgw(0xE0 | 0x04 | debit)
+            self.bruit_plus = psg_b[1] if psg_b and not self.noise_mode(c) else 0.0
+            self.bruit_c = c
             self.bruit_env.regle(self.r, c, self.porteuse(c))
             self.bruit_env.cle(True)
-            self.bruit_vol = self.psg_att(c, self.bruit_env)
+            self.bruit_vol = self.psg_att(c, self.bruit_env, self.bruit_plus)
             self.psgw(0xF0 | self.bruit_vol)
             self.ou[c] = ("bruit", 0)
             return
@@ -479,9 +490,11 @@ class DynConverter(Converter):
                 del self.fm[old]
             self.fm_prop[n] = c
             self.charge_instrument(n, c)
-        if self.bruit_lfo and c == 7 and self.r[0x1B] & 3 == 3 and self.r[0x38 + c] >> 4 & 7 >= 6:
+        if self.bruit_lfo and (c == 7 or self.bruit_pour) and self.r[0x1B] & 3 == 3 and self.r[0x38 + c] >> 4 & 7 >= 6 \
+                and self.bruit_pour in (None, tuple(self.r[0x40 + s * 8 + c] & 15 for s in range(4))):
             self.psgw(0xE4 | self.bruit_lfo[0])
             self.bruit_plus = self.bruit_lfo[1]
+            self.bruit_c = c
             self.bruit_env.regle(self.r, c, self.porteuse(c))
             self.bruit_env.cle(True)
             self.bruit_env.avance(0)
@@ -500,11 +513,11 @@ class DynConverter(Converter):
             self.fmw(0, 0x28, n % 3 + (4 if n >= 3 else 0))
             self.fm_cle[n] = False
             self.fm_libre[n] = self.t + self.relache_fm(c)
-            if c == 7 and self.bruit_lfo:
+            if c == self.bruit_c and self.bruit_lfo:
                 self.bruit_env.cle(False)
         elif kind == "psg" and self.psg_prop[n] == c:
             self.psg_env[n].cle(False)
-        elif kind == "bruit":
+        elif kind == "bruit" and self.bruit_c == c:
             self.bruit_env.cle(False)
         self.compte_fin(c)
         del self.ou[c]
@@ -841,6 +854,13 @@ def main(argv):
             dt2 = True; i += 1
         elif argv[i] == "--bruit":                           # débit,dB : LFO en bruit doublé par le bruit du PSG
             bruit = (int(argv[i + 1].split(",")[0]), float(argv[i + 1].split(",")[1])); i += 2
+        elif argv[i] == "--dt2-pour":                        # DT2 imité pour ces instruments seulement (FB et CON, hexa)
+            dt2 = True; DynConverter.dt2_pour = {int(x, 16) for x in argv[i + 1].split(",")}; i += 2
+        elif argv[i] == "--bruit-pour":                      # --bruit limité à l'instrument de ces 4 multiples
+            DynConverter.bruit_pour = tuple(int(x) for x in argv[i + 1].split(",")); i += 2
+        elif argv[i] == "--bruit-psg":                       # FBCON[.multiple]:débit:dB,... joués par le bruit du PSG
+            DynConverter.bruit_psg = {
+                (int(k[:2], 16), int(k[3:]) if k[3:] else None): (int(d), float(v)) for k, d, v in (x.split(":") for x in argv[i + 1].split(","))}; i += 2
         elif argv[i] == "--duo":                             # réductions à deux opérateurs du morceau (duo_md.py)
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from duo_md import DUO

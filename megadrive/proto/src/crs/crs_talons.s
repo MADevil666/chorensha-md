@@ -249,6 +249,28 @@ crs_t_hasard:
 
 	SPR_REGS crs_t_spr_regs, crs_spr_tampon, crs_spr_ptr, 256
 	SPR_A0	crs_t_spr_a0, crs_spr_tampon, crs_spr_ptr, 256
+
+/* Bonus P (F_01747a) : la couleur 1 de sa palette (7) passe au blanc puis s'éteint en vert, toutes les 32 images
+   (L_005b94). Les couleurs Mega Drive étant partagées, ses motifs existent en 3 versions : blanc rangé sous la palette 0,
+   vert sous la palette 13 (tools/reduit_md.py, même ligne), noir sous la 7. Image 0-1, 2-16, 17-31. */
+	.globl	crs_t_spr_bonus
+crs_t_spr_bonus:
+	move.w	%d3, -(%sp)
+	move.w	crs_ram+0x4A, %a0		/* image_jeu */
+	exg	%d2, %a0
+	andi.w	#31, %d2
+	cmpi.w	#17, %d2
+	bcc.s	2f
+	cmpi.w	#2, %d2
+	bcs.s	1f
+	eori.w	#0x0A00, %d3
+	bra.s	2f
+1:	andi.w	#0xF0FF, %d3
+2:	exg	%d2, %a0
+	bsr	crs_t_spr_regs
+	move.w	(%sp)+, %d3
+	rts
+
 	OBJ	crs_t_obj_a0, crs_t_obj_regs, crs_obj_tampon, crs_obj_ptr, 128
 	SPR_REGS crs_t_spr_regs_e, crs_spre_tampon, crs_spre_ptr, 128
 	SPR_A0	crs_t_spr_a0_e, crs_spre_tampon, crs_spre_ptr, 128
