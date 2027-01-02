@@ -44,7 +44,7 @@ everything runs on the Mega Drive as before.
 
 "MEGA-CD" on the title screen means it is working.
 
-**Lights of a real Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX; checked on a Wondermega only): ACCESS blinks when the ship is hit, READY when a boss, a mid-boss or one of a boss's phases is destroyed.
+**Lights of a real Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX; checked on a Wondermega and a Mega-CD 2, which has no READY light): ACCESS blinks when the ship is hit, READY when a boss, a mid-boss or one of a boss's phases is destroyed.
 
 | Folder | Contents |
 |---|---|
@@ -165,7 +165,7 @@ n'est utilisé. Sans Mega-CD, tout tourne sur la Mega Drive comme avant.
 
 Si « MEGA-CD » s'affiche à l'écran titre, ça marche.
 
-**Voyants d'un vrai Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX ; vérifié seulement sur une Wondermega) : ACCESS clignote quand le vaisseau est touché, READY quand un boss, un mini-boss ou une phase de boss est détruit.
+**Voyants d'un vrai Mega-CD** (Mega-CD / Sega CD, Wondermega / X'Eye, Multi-Mega / CDX ; vérifié sur une Wondermega et un Mega-CD 2, qui n'a pas de voyant READY) : ACCESS clignote quand le vaisseau est touché, READY quand un boss, un mini-boss ou une phase de boss est détruit.
 
 | Dossier | Contenu |
 |---|---|
